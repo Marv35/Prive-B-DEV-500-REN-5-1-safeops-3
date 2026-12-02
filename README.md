@@ -1,66 +1,97 @@
-# Documentation Technique
+# VAmPI
+**The Vulnerable API** *(Based on OpenAPI 3)*
+![vampi](https://i.imgur.com/zR0quKf.jpg)
 
-> **VAmPI (Vulnerable API)** est une application volontairement vulnérable, développée en Python avec Flask. Elle sert principalement à **apprendre, tester et démontrer les vulnérabilités de sécurité des API REST**.
-> 
+[![Docker Image CI](https://github.com/erev0s/VAmPI/actions/workflows/docker-image.yml/badge.svg)](https://github.com/erev0s/VAmPI/actions/workflows/docker-image.yml) ![Docker Pulls](https://img.shields.io/docker/pulls/erev0s/vampi)
 
-## **1. VAmPI concrétement**
 
-VAmPI simule une véritable API REST permettant de gérer des utilisateurs et des livres.
+VAmPI is a vulnerable API made with Flask and it includes vulnerabilities from the OWASP top 10 vulnerabilities for APIs. It was created as I wanted a vulnerable API to evaluate the efficiency of tools used to detect security issues in APIs. It includes a switch on/off to allow the API to be vulnerable or not while testing. This allows to cover better the cases for false positives/negatives. VAmPI can also be used for learning/teaching purposes. You can find a bit more details about the vulnerabilities in [erev0s.com](https://erev0s.com/blog/vampi-vulnerable-api-security-testing/).
 
-Elle propose notamment :
 
-- La création de comptes utilisateurs.
-- L'authentification avec identifiant et mot de passe.
-- La génération de jetons JWT.
-- La consultation et la modification des profils.
-- La création et la consultation de livres.
-- La gestion de données privées associées aux livres.
+#### Features
+ - Based on OWASP Top 10 vulnerabilities for APIs.
+ - OpenAPI3 specs and Postman Collection included.
+ - Global switch on/off to have a vulnerable environment or not.
+ - Token-Based Authentication (Adjust lifetime from within app.py)
+ - Available Swagger UI to directly interact with the API
 
-L'application fonctionne avec **Python, Flask** et une base de données **SQLite**.
+VAmPI's flow of actions is going like this: an unregistered user can see minimal information about the dummy users included in the API. A user can register and then login to be allowed using the token received during login to post a book. For a book posted the data accepted are the title and a secret about that book. Each book is unique for every user and only the owner of the book should be allowed to view the secret.
 
-## **2. Pourquoi est-elle volontairement vulnérable ?**
+A quick rundown of the actions included can be seen in the following table:
 
-VAmPI contient des failles de sécurité inspirées de l'OWASP API Security Top 10.
+| **Action** |            **Path**           |                     **Details**                    |
+|:----------:|:-----------------------------:|:--------------------------------------------------:|
+|     GET    |           /createdb           | Creates and populates the database with dummy data |
+|     GET    |               /               |                     VAmPI home                     |
+|     GET    |               /me             |           Displays the user that is logged in       |
+|     GET    |           /users/v1           |      Displays all users with basic information     |
+|     GET    |        /users/v1/_debug       |         Displays all details for all users         |
+|    POST    |       /users/v1/register      |                  Register new user                 |
+|    POST    |        /users/v1/login        |                   Login to VAmPI                   |
+|     GET    |      /users/v1/{username}     |              Displays user by username             |
+|   DELETE   |      /users/v1/{username}     |       Deletes user by username (Only Admins)       |
+|     PUT    |   /users/v1/{username}/email  |             Update a single users email            |
+|     PUT    | /users/v1/{username}/password |                Update users password               |
+|     GET    |           /books/v1           |                 Retrieves all books                |
+|    POST    |           /books/v1           |                    Add new book                    |
+|     GET    |        /books/v1/{book}       |      Retrieves book by title along with secret     |
 
-Voici quelques exemples :
+For more details you can either run VAmPI and visit `http://127.0.0.1:5000/ui/` or use a service like the [swagger editor](https://editor.swagger.io) supplying the OpenAPI specification which can be found in the directory `openapi_specs`.
 
-| Vulnérabilité | Explication |
-| --- | --- |
-| SQL Injection | Possibilité de manipuler des requêtes SQL. |
-| BOLA | Accès possible à des ressources appartenant à d'autres utilisateurs. |
-| Mass Assignment | Modification non autorisée de certains attributs. |
-| JWT Weak Secret | Contournement possible de l'authentification. |
-| Excessive Data Exposure | Exposition excessive d'informations sensibles. |
-| RegexDOS | Exploitation de certaines expressions régulières pour provoquer un déni de service. |
-| Lack of Rate Limiting | Absence de limitation du nombre de requêtes. |
 
-L'intérêt est de disposer d'une application sur laquelle on peut effectuer des tests de sécurité dans un environnement contrôlé.
+#### List of Vulnerabilities
+ - SQLi Injection
+ - Unauthorized Password Change
+ - Broken Object Level Authorization
+ - Mass Assignment
+ - Excessive Data Exposure through debug endpoint
+ - User and Password Enumeration
+ - RegexDOS (Denial of Service)
+ - Lack of Resources & Rate Limiting
+ - JWT authentication bypass via weak signing key
 
-## **4. Pourquoi ne pas utiliser directement une application sécurisée ?**
 
-Parce que VAmPI permet de vérifier que nos outils DevSecOps détectent réellement des problèmes.
 
-Par exemple :
+ ## Run it
+It is a Flask application so in order to run it you can install all requirements and then run the `app.py`.
+To install all requirements simply run `pip3 install -r requirements.txt` and then `python3 app.py`.
 
-- **Gitleaks** doit détecter les secrets exposés.
-- **Semgrep** peut identifier des pratiques de programmation dangereuses.
-- **Trivy** doit analyser les vulnérabilités des dépendances et des images.
-- **Hadolint** doit contrôler les bonnes pratiques Docker.
+Or if you prefer you can also run it through docker or docker compose.
 
-Nous pouvons ainsi observer les résultats avant et après nos ajustements.
+ #### Run it through Docker
 
-VAmPI possède également un paramètre `vulnerable` permettant de distinguer un environnement vulnérable (`1`) d'un environnement sécurisé (`0`).
+ - Available in [Dockerhub](https://hub.docker.com/r/erev0s/vampi)
+~~~~
+docker run -p 5000:5000 erev0s/vampi:latest
+~~~~
 
-## **5. Conclusion: Notre mission**
+[Note: if you run Docker on newer versions of the MacOS, use `-p 5001:5000` to avoid conflicting with the AirPlay Receiver service. Alternatively, you could disable the AirPlay Receiver service in your System Preferences -> Sharing settings.]
 
-Imaginons que VAmPI est une voiture volontairement conçue avec plusieurs défauts de sécurité.
+  #### Run it through Docker Compose
+`docker-compose` contains two instances, one instance with the secure configuration on port 5001 and another with insecure on port 5002:
+~~~~
+docker-compose up -d
+~~~~
 
-Notre travail SafeOps consiste à mettre en place :
+## Available Swagger UI :rocket:
+Visit the path `/ui` where you are running the API and a Swagger UI will be available to help you get started!
+~~~~
+http://127.0.0.1:5000/ui/
+~~~~
 
-- Un contrôle qualité avant chaque modification.
-- Des inspections automatiques.
-- Des règles empêchant l'intégration de code non validé.
-- Un emballage sécurisé (Docker).
-- Une chaîne de livraison contrôlée et vérifiable.
+## Customizing token timeout and vulnerable environment or not
+If you would like to alter the timeout of the token created after login or if you want to change the environment **not** to be vulnerable then you can use a few ways depending how you run the application.
 
-**En résumé : VAmPI est le terrain d'expérimentation ; SafeOps est l'ensemble des mécanismes DevSecOps que l'on construit pour contrôler, sécuriser et livrer cette application.**
+ - If you run it like normal with `python3 app.py` then all you have to do is edit the `alive` and `vuln` variables defined in the `app.py` itself. The `alive` variable is measured in seconds, so if you put `100`, then the token expires after 100 seconds. The `vuln` variable is like boolean, if you set it to `1` then the application is vulnerable, and if you set it to `0` the application is not vulnerable.
+ - If you run it through Docker, then you must either pass environment variables to the `docker run` command or edit the `Dockerfile` and rebuild. 
+   - Docker run example: `docker run -d -e vulnerable=0 -e tokentimetolive=300 -p 5000:5000 erev0s/vampi:latest`
+     - One nice feature to running it this way is you can startup a 2nd container with `vulnerable=1` on a different port and flip easily between the two.
+
+   - In the Dockerfile you will find two environment variables being set, the `ENV vulnerable=1` and the `ENV tokentimetolive=60`. Feel free to change it before running the docker build command.
+
+
+## Frequently asked questions
+ - **There is a database error upon reaching endpoints!**
+   - Make sure to issue a request towards the endpoint `/createdb` in order to populate the database.
+
+ [Picture from freepik - www.freepik.com](https://www.freepik.com/vectors/party)

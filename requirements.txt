@@ -6,3 +6,6 @@ sqlalchemy==2.0.2
 swagger-ui-bundle
 PyJWT==2.6.0
 markupsafe==2.1.2
+
+# Ajout pour DevSecOPS
+pre-commit

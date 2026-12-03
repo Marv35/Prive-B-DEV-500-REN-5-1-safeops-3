@@ -1,0 +1,74 @@
+(.venv) PS C:\Projets\SafeOps\B-DEV-500-REN-5-1-safeops-3> pre-commit run --hook-stage manual --all-files
+Validate YAML files......................................................Passed
+Validate JSON files......................................................Passed
+Detect unresolved merge-conflict markers.................................Passed
+Block direct commits to main.............................................Passed
+Detect secrets in staged changes.........................................Passed
+Scan all repository files for secrets....................................Failed
+- hook id: gitleaks
+- exit code: 1
+
+○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+Finding:     cls_arg.node.defn, ctx.api, REDACTED
+Secret:      REDACTED
+RuleID:      generic-api-key
+Entropy:     3.572431
+File:        .venv/Lib/site-packages/sqlalchemy/ext/mypy/plugin.py
+Line:        158
+Fingerprint: .venv/Lib/site-packages/sqlalchemy/ext/mypy/plugin.py:generic-api-key:158
+
+Finding:     cls, ctx.api, REDACTED
+Secret:      REDACTED
+RuleID:      generic-api-key
+Entropy:     3.572431
+File:        .venv/Lib/site-packages/sqlalchemy/ext/mypy/plugin.py
+Line:        260
+Fingerprint: .venv/Lib/site-packages/sqlalchemy/ext/mypy/plugin.py:generic-api-key:260
+
+Finding:     ctx.cls, ctx.api, REDACTED
+Secret:      REDACTED
+RuleID:      generic-api-key
+Entropy:     3.572431
+File:        .venv/Lib/site-packages/sqlalchemy/ext/mypy/plugin.py
+Line:        268
+Fingerprint: .venv/Lib/site-packages/sqlalchemy/ext/mypy/plugin.py:generic-api-key:268
+
+Finding:     base_info.defn, api, REDACTED
+Secret:      REDACTED
+RuleID:      generic-api-key
+Entropy:     3.572431
+File:        .venv/Lib/site-packages/sqlalchemy/ext/mypy/decl_class.py
+Line:        517
+Fingerprint: .venv/Lib/site-packages/sqlalchemy/ext/mypy/decl_class.py:generic-api-key:517
+
+Finding:     keyfunc, REDACTED
+Secret:      REDACTED
+RuleID:      generic-api-key
+Entropy:     3.744828
+File:        .venv/Lib/site-packages/sqlalchemy/orm/mapped_collection.py
+Line:        304
+Fingerprint: .venv/Lib/site-packages/sqlalchemy/orm/mapped_collection.py:generic-api-key:304
+
+Finding:     self, state, key, REDACTED
+Secret:      REDACTED
+RuleID:      generic-api-key
+Entropy:     4.393943
+File:        .venv/Lib/site-packages/sqlalchemy/orm/unitofwork.py
+Line:        247
+Fingerprint: .venv/Lib/site-packages/sqlalchemy/orm/unitofwork.py:generic-api-key:247
+
+Finding:     example: 'REDACTED'
+Secret:      REDACTED
+RuleID:      jwt
+Entropy:     5.454449
+File:        openapi_specs/openapi3.yml
+Line:        193
+Fingerprint: openapi_specs/openapi3.yml:jwt:193
+
+2:48PM INF scanned ~49255288 bytes (49.26 MB) in 4.38s
+2:48PM WRN leaks found: 7

@@ -29,27 +29,7 @@ Les hooks de formatage (`end-of-file-fixer` et `trailing-whitespace`) ont automa
 * `.github/FUNDING.yml` *(ajout de fin de ligne)*
 * `api_views/books.py` *(ajout de fin de ligne)*
 * `api_views/users.py` *(suppression d'espaces en fin de ligne)*
-* `openapi_specs/VAmPI.postman_collection.json` *(ajout de fin de ligne)*
-* `reports/trivy-2026-12-03_0028.txt` *(ajout de fin de ligne)*
+* `openapi_specs/VAmPI.postman_collection.json` *(ajout de fin de ligne)** `reports/trivy-2026-12-03_0028.txt` *(ajout de fin de ligne)*
 * `docs/context.md` *(suppression d'espaces en fin de ligne)*
 * `docs/technical_stack.md` *(ajout de fin de ligne + suppression d'espaces en fin de ligne)*
 * `docs/Inspection_initial_scan_of_Trivy.md` *(ajout de fin de ligne + suppression d'espaces en fin de ligne)*
-
-## 4. Procédure de validation finale
-
-Lorsqu'un hook modifie automatiquement des fichiers, `pre-commit` retourne un code de sortie `1` afin de permettre la revue et l'ajout des corrections à l'index Git :
-
-1. **Vérifier que tous les hooks passent désormais :**
-   ```powershell
-   pre-commit run --all-files
-   ```
-2. **Contrôler les fichiers modifiés et exclure tout artefact local (ex. `__pycache__/`) :**
-   ```powershell
-   git status
-   ```
-3. **Indexer, commiter et pousser les corrections sur la branche dédiée :**
-   ```powershell
-   git add .
-   git commit -m "chore: fix formatting reported by pre-commit"
-   git push
-   ```

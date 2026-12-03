@@ -1,34 +1,34 @@
 
 ## Ce qui a été fait
- 
+
 1. **Installation de Trivy** (voir ci-dessous).
 2. **Scan avec Trivy** (vulnérabilités, secrets, misconfigurations) en format table.
 3. **Rapport enregistré** dans `reports/trivy-202X-XX-XX_XXXX.txt`.
 ## Installation des outils
- 
+
 ### Trivy (Debian/Ubuntu, via le dépôt officiel Aqua)
- 
+
 ```sh
 # 1) Outils de base : wget (téléchargement) et gnupg (gestion des clés)
 sudo apt-get install -y wget gnupg
- 
+
 # 2) Récupérer la clé publique d'Aqua et la convertir au format attendu par apt
 wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg >/dev/null
- 
+
 # 3) Déclarer le dépôt, restreint à cette clé de signature
 echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
- 
+
 # 4) Mettre à jour la liste des paquets puis installer
 sudo apt-get update && sudo apt-get install -y trivy
- 
+
 # 5) Vérifier
 trivy --version
 ```
- 
+
 Pourquoi ces étapes : Trivy n'est pas dans les dépôts par défaut. On ajoute donc le dépôt d'Aqua, et la clé permet à `apt` de vérifier la signature des paquets (intégrité de ce qu'on installe).
- 
+
 Alternative sans installation : `docker run --rm -v "<dossier>:/src:ro" aquasec/trivy:latest fs /src`. Non retenue ici, car Trivy sera relancé à chaque jalon.
- 
+
 ## Commandes
 
 ```sh

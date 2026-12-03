@@ -93,4 +93,3 @@ Ce document recense l'ensemble des technologies, bibliothèques, outils et infra
   * **Registre de conteneurs :** GitHub Container Registry (**GHCR**).
   * **Génération de SBOM :** Syft, Cdxgen, Spdx-sbom-generator ou Trivy (rattaché à la *release* dans le registre).
   * **Signature *keyless* et attestation de provenance :** **Cosign** (vérification automatisée de la signature dans le pipeline CD).
-  

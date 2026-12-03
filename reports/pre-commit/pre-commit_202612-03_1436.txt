@@ -1,0 +1,108 @@
+(.venv) PS C:\Projets\SafeOps\B-DEV-500-REN-5-1-safeops-3> pre-commit run --all-files                                
+Validate YAML files......................................................Passed                    
+Validate JSON files......................................................Passed
+Detect unresolved merge-conflict markers.................................Passed
+Ensure files end with a newline..........................................Failed
+- hook id: end-of-file-fixer
+- exit code: 1
+- files were modified by this hook
+
+Fixing docs/technical_stack.md
+Fixing .github/FUNDING.yml
+Fixing openapi_specs/VAmPI.postman_collection.json
+Fixing reports/trivy-2026-12-03_0028.txt
+Fixing api_views/books.py
+Fixing docs/Inspection_initial_scan_of_Trivy.md
+
+Remove trailing whitespace...............................................Failed
+- hook id: trailing-whitespace
+- exit code: 1
+- files were modified by this hook
+
+Fixing README.md
+Fixing docs/technical_stack.md
+Fixing api_views/users.py
+Fixing docs/context.md
+Fixing docs/Inspection_initial_scan_of_Trivy.md
+
+Block direct commits to main.............................................Passed
+Detect secrets in staged changes.........................................Passed
+
+---
+
+(.venv) PS C:\Projets\SafeOps\B-DEV-500-REN-5-1-safeops-3> git status
+On branch 8-milestone-2---contribution-copy-the-vampi-source-code-and-validate-the-safeguards
+Your branch is up to date with 'origin/8-milestone-2---contribution-copy-the-vampi-source-code-and-validate-the-safeguards'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+        modified:   .github/FUNDING.yml
+        modified:   README.md
+        modified:   api_views/books.py
+        modified:   api_views/users.py
+        modified:   docs/Inspection_initial_scan_of_Trivy.md
+        modified:   docs/context.md
+        modified:   docs/technical_stack.md
+        modified:   openapi_specs/VAmPI.postman_collection.json
+        modified:   reports/trivy-2026-12-03_0028.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+(.venv) PS C:\Projets\SafeOps\B-DEV-500-REN-5-1-safeops-3> pre-commit run --all-files
+Validate YAML files......................................................Passed
+Validate JSON files......................................................Passed
+Detect unresolved merge-conflict markers.................................Passed
+Ensure files end with a newline..........................................Failed
+- hook id: end-of-file-fixer
+- exit code: 1
+- files were modified by this hook
+
+Fixing docs/technical_stack.md
+
+Remove trailing whitespace...............................................Passed
+Block direct commits to main.............................................Passed
+Detect secrets in staged changes.........................................Passed
+(.venv) PS C:\Projets\SafeOps\B-DEV-500-REN-5-1-safeops-3> git status                
+On branch 8-milestone-2---contribution-copy-the-vampi-source-code-and-validate-the-safeguards
+Your branch is up to date with 'origin/8-milestone-2---contribution-copy-the-vampi-source-code-and-validate-the-safeguards'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+        modified:   .github/FUNDING.yml
+        modified:   README.md
+        modified:   api_views/books.py
+        modified:   api_views/users.py
+        modified:   docs/Inspection_initial_scan_of_Trivy.md
+        modified:   docs/context.md
+        modified:   docs/technical_stack.md
+        modified:   openapi_specs/VAmPI.postman_collection.json
+        modified:   reports/trivy-2026-12-03_0028.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+(.venv) PS C:\Projets\SafeOps\B-DEV-500-REN-5-1-safeops-3> pre-commit run --all-files
+Validate YAML files......................................................Passed
+Validate JSON files......................................................Passed
+Detect unresolved merge-conflict markers.................................Passed
+Ensure files end with a newline..........................................Passed
+Remove trailing whitespace...............................................Passed
+Block direct commits to main.............................................Passed
+Detect secrets in staged changes.........................................Passed
+(.venv) PS C:\Projets\SafeOps\B-DEV-500-REN-5-1-safeops-3> git status                
+On branch 8-milestone-2---contribution-copy-the-vampi-source-code-and-validate-the-safeguards
+Your branch is up to date with 'origin/8-milestone-2---contribution-copy-the-vampi-source-code-and-validate-the-safeguards'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+        modified:   .github/FUNDING.yml
+        modified:   README.md
+        modified:   api_views/books.py
+        modified:   api_views/users.py
+        modified:   docs/Inspection_initial_scan_of_Trivy.md
+        modified:   docs/context.md
+        modified:   docs/technical_stack.md
+        modified:   openapi_specs/VAmPI.postman_collection.json
+        modified:   reports/trivy-2026-12-03_0028.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")

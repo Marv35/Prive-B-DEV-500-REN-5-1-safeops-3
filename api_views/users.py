@@ -40,7 +40,7 @@ def me():
             }
         }
         return Response(json.dumps(responseObject), 200, mimetype="application/json")
-        
+
 
 def get_by_username(username):
     if User.get_user(username):

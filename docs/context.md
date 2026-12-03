@@ -1,7 +1,7 @@
 # Documentation Technique
 
 > **VAmPI (Vulnerable API)** est une application volontairement vulnérable, développée en Python avec Flask. Elle sert principalement à **apprendre, tester et démontrer les vulnérabilités de sécurité des API REST**.
-> 
+>
 
 ## **1. VAmPI concrétement**
 

@@ -95,4 +95,3 @@ If you would like to alter the timeout of the token created after login or if yo
    - Make sure to issue a request towards the endpoint `/createdb` in order to populate the database.
 
  [Picture from freepik - www.freepik.com](https://www.freepik.com/vectors/party)
-

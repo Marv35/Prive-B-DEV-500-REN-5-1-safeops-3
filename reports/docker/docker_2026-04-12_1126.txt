@@ -1,0 +1,77 @@
+root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker compose ps
+NAME               IMAGE                                          COMMAND           SERVICE            CREATED          STATUS          PORTS
+vampi-secure       b-dev-500-ren-5-1-safeops-3-vampi-secure       "python app.py"   vampi-secure       28 minutes ago   Up 28 minutes   0.0.0.0:5001->5000/tcp, [::]:5001->5000/tcp
+vampi-vulnerable   b-dev-500-ren-5-1-safeops-3-vampi-vulnerable   "python app.py"   vampi-vulnerable   28 minutes ago   Up 28 minutes   0.0.0.0:5002->5000/tcp, [::]:5002->5000/tcp
+root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker compose logs
+vampi-secure  |  * Serving Flask app 'config'
+vampi-secure  |  * Debug mode: on
+vampi-secure  | WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.
+vampi-secure  |  * Running on all addresses (0.0.0.0)
+vampi-secure  |  * Running on http://127.0.0.1:5000
+vampi-secure  |  * Running on http://172.18.0.3:5000
+vampi-secure  | Press CTRL+C to quit
+vampi-secure  |  * Restarting with stat
+vampi-secure  |  * Debugger is active!
+vampi-secure  |  * Debugger PIN: 192-060-789
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:38] "GET / HTTP/1.1" 200 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:38] "GET /favicon.ico HTTP/1.1" 404 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:44] "GET /ui HTTP/1.1" 308 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:44] "GET /ui/ HTTP/1.1" 200 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:44] "GET /ui/swagger-ui.css HTTP/1.1" 200 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:44] "GET /ui/swagger-ui-bundle.js HTTP/1.1" 200 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:44] "GET /ui/swagger-ui-standalone-preset.js HTTP/1.1" 200 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:45] "GET /openapi.json HTTP/1.1" 200 -
+vampi-secure  | 172.18.0.1 - - [04/Dec/2026 09:25:45] "GET /ui/favicon-32x32.png HTTP/1.1" 200 -
+vampi-vulnerable  |  * Serving Flask app 'config'
+vampi-vulnerable  |  * Debug mode: on
+vampi-vulnerable  | WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.
+vampi-vulnerable  |  * Running on all addresses (0.0.0.0)
+vampi-vulnerable  |  * Running on http://127.0.0.1:5000
+vampi-vulnerable  |  * Running on http://172.18.0.2:5000
+vampi-vulnerable  | Press CTRL+C to quit
+vampi-vulnerable  |  * Restarting with stat
+vampi-vulnerable  |  * Debugger is active!
+vampi-vulnerable  |  * Debugger PIN: 885-918-500
+root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker compose config
+name: b-dev-500-ren-5-1-safeops-3
+services:
+  vampi-secure:
+    container_name: vampi-secure
+    environment:
+      tokentimetolive: "3600"
+      vulnerable: "0"
+    networks:
+      default: null
+    build:
+      context: /mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3
+      dockerfile: Dockerfile
+    ports:
+      - mode: ingress
+        target: 5000
+        published: "5001"
+        protocol: tcp
+  vampi-vulnerable:
+    container_name: vampi-vulnerable
+    environment:
+      tokentimetolive: "3600"
+      vulnerable: "1"
+    networks:
+      default: null
+    build:
+      context: /mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3
+      dockerfile: Dockerfile
+    ports:
+      - mode: ingress
+        target: 5000
+        published: "5002"
+        protocol: tcp
+networks:
+  default:
+    name: b-dev-500-ren-5-1-safeops-3_default
+root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker images
+                                                                                                                                                               i Info →   U  In Use
+IMAGE                                                 ID             DISK USAGE   CONTENT SIZE   EXTRA
+b-dev-500-ren-5-1-safeops-3-vampi-secure:latest       18083d52255f        338MB         80.7MB    U   
+b-dev-500-ren-5-1-safeops-3-vampi-vulnerable:latest   56f756979137        338MB         80.7MB    U   
+hello-world:latest                                    1e4c05b897a7       25.9kB         9.49kB    U   
+root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3#

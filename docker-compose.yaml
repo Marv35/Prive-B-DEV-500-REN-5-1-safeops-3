@@ -1,18 +1,42 @@
 services:
- vampi-secure:
-  build: ./
-  container_name: vampi-secure
-  ports:
-   - 5001:5000
-  environment:
-   - vulnerable=0
-   - tokentimetolive=3600
+  vampi-secure:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vampi-secure
+    ports:
+      - "5001:5000"
+    environment:
+      - vulnerable=0
+      - tokentimetolive=3600
+    # Rattache l'instance sécurisée à un réseau dédié plutôt qu'au réseau par défaut partagé,
+    # afin d'isoler ses flux des autres services de la stack.
+    networks:
+      - net-vampi-secure
+    # Redémarre automatiquement le conteneur en cas d'arrêt inattendu (hors arrêt manuel).
+    restart: unless-stopped
 
- vampi-vulnerable:
-  build: ./
-  container_name: vampi-vulnerable
-  ports:
-   - 5002:5000
-  environment:
-   - vulnerable=1
-   - tokentimetolive=3600
+  vampi-vulnerable:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vampi-vulnerable
+    ports:
+      - "5002:5000"
+    environment:
+      - vulnerable=1
+      - tokentimetolive=3600
+    # Isole l'instance vulnérable sur son propre réseau dédié pour éviter toute communication
+    # directe sur un réseau commun avec l'instance sécurisée.
+    networks:
+      - net-vampi-vulnerable
+    # Assure la reprise automatique du service en cas de crash applicatif/conteneur.
+    restart: unless-stopped
+
+# Définition explicite de réseaux bridge séparés pour segmenter les services
+# au lieu de dépendre uniquement du réseau par défaut de Compose.
+networks:
+  net-vampi-secure:
+    driver: bridge
+  net-vampi-vulnerable:
+    driver: bridge

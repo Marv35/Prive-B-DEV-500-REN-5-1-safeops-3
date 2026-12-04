@@ -1,0 +1,14 @@
+(venv) root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker compose up -d
+[+] up 2/2
+ ✔ Container vampi-vulnerable Running                                                                                                                                          0.0s
+ ✔ Container vampi-secure     Running                                                                                                                                          0.0s
+(venv) root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' vampi-vulnerable
+172.20.0.2
+(venv) root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker exec vampi-secure python -c "import socket; print(socket.gethostbyname('vampi-vulnerable'))"
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+socket.gaierror: [Errno -2] Name does not resolve
+(venv) root@EUROCOM-PC:/mnt/c/Projets/SafeOps/B-DEV-500-REN-5-1-safeops-3# docker exec vampi-secure python -c "import socket; s = socket.socket(); s.settimeout(3); print(s.connect(('172.20.0.2', 5000)))"
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+TimeoutError: timed out

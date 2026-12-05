@@ -1,4 +1,26 @@
-Dockerfile
-.dockerignore
-README.md
-docker-compose.yaml
+# .dockerignore en liste blanche (issue #10)
+#
+# Tout est exclu par défaut, puis seuls les fichiers nécessaires à l'exécution
+# de l'API sont réautorisés. Un nouveau fichier ajouté au dépôt (secret, rapport,
+# environnement virtuel...) n'entre donc jamais dans l'image par accident.
+
+# 1. Tout exclure
+*
+
+# 2. Réautoriser uniquement ce dont l'application a besoin
+!requirements.txt
+!app.py
+!config.py
+!api_views/
+!models/
+!database/__init__.py
+!openapi_specs/openapi3.yml
+
+# 3. Exclure à nouveau ce qui pourrait se trouver dans les dossiers réautorisés
+**/__pycache__
+**/*.py[cod]
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/.env
+**/.env.*

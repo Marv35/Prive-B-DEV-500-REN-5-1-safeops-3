@@ -16,7 +16,7 @@ VAmPI est **volontairement vulnérable** : un scan trouvera toujours des finding
 |---|---|
 | `.github/workflows/trivy_scan.yml` | Scans Trivy automatiques (dépôt + image) |
 | `.trivyignore` | Gestion ciblée des faux positifs (vide au départ) |
-| `docs/AUTOMATISATION_TRIVY.md` | Ce document |
+| `docs/automatisation_trivy.md` | Ce document |
 
 La mise à jour automatique des dépendances (Dependabot) est documentée séparément dans `docs/DEPENDABOT.md`.
 

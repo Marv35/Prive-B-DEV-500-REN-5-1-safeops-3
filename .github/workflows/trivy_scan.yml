@@ -11,6 +11,14 @@ on:
     branches: [main]
   workflow_dispatch:   # lancement manuel : onglet Actions > Trivy scan > Run workflow
 
+# Upload SARIF vers l'onglet Security : DESACTIVE par defaut.
+# Le depot n'a pas GitHub Code Security (pas de droits admin), GitHub refuse l'upload.
+# Pour l'activer un jour : mettre "true" ET ajouter dans les permissions des 2 jobs
+#   actions: read
+#   security-events: write
+env:
+  UPLOAD_SARIF: "false"
+
 # Aucun droit par defaut, chaque job declare le strict necessaire
 permissions: {}
 
@@ -26,8 +34,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read            # requis par upload-sarif sur depot prive
-      security-events: write   # requis par upload-sarif (onglet Security)
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,12 +90,11 @@ jobs:
           name: trivy-repo-reports-${{ env.TS }}
           path: reports/trivy/trivy-repo-${{ env.TS }}.*
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7   # maximum autorise par le depot
 
-      # Bonus : onglet Security > Code scanning.
-      # continue-on-error : si Code Security n'est pas active sur le depot
-      # (personne n'est admin), l'upload echoue sans casser le reste.
+      # Bonus : onglet Security > Code scanning (voir UPLOAD_SARIF en haut du fichier).
       - name: Envoyer le SARIF vers l'onglet Security
+        if: env.UPLOAD_SARIF == 'true'
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
@@ -102,8 +107,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
-      security-events: write
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,10 +181,10 @@ jobs:
           name: trivy-image-reports-${{ env.TS }}
           path: reports/trivy/trivy-image-${{ env.TS }}.*
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7   # maximum autorise par le depot
 
       - name: Envoyer le SARIF vers l'onglet Security
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.exists == 'true' && env.UPLOAD_SARIF == 'true'
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

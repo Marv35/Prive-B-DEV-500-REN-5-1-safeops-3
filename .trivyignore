@@ -1,0 +1,15 @@
+# .trivyignore - gestion des FAUX POSITIFS de Trivy
+#
+# Regles (voir SECURITY.md) :
+#  - une entree par ligne : CVE-XXXX-YYYY, ID de misconfiguration (ex. AVD-DS-0002)
+#    ou ID de regle de secret ;
+#  - CHAQUE entree est precedee d'un commentaire : raison, risque, auteur,
+#    date, lien vers la PR qui l'a validee ;
+#  - ajouter une date d'expiration avec "exp:AAAA-MM-JJ" pour forcer la reevaluation ;
+#  - jamais d'ignore "pour faire passer le pipeline" : on ne baisse pas les seuils globaux.
+#
+# Exemple (ne pas decommenter sans justification validee en PR) :
+#
+# Faux positif : paquet present mais fonction vulnerable jamais appelee.
+# Auteur : prenom / date : AAAA-MM-JJ / PR : #12
+# CVE-2099-0001 exp:2027-03-31

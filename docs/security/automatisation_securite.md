@@ -16,7 +16,7 @@ VAmPI est **volontairement vulnérable** : un scan trouvera toujours des finding
 |---|---|
 | `.github/workflows/trivy_scan.yml` | Scans Trivy automatiques (dépôt + image) |
 | `.trivyignore` | Gestion ciblée des faux positifs (vide au départ) |
-| `docs/automatisation_trivy.md` | Ce document |
+| `docs/security/automatisation_securite.md` | Ce document |
 
 La mise à jour automatique des dépendances (Dependabot) est documentée séparément dans `docs/DEPENDABOT.md`.
 
@@ -52,8 +52,8 @@ Le Dockerfile existe (issue #10) : `trivy-image` construit l'image **localement 
 3. **Scan** : un seul scan en JSON, avec `--exit-code 0`.
 4. **Conversion** : `trivy convert` produit le rapport **table** (`.txt`) et le **SARIF** à partir du JSON. Un seul scan garantit que les trois formats sont cohérents.
 5. **Job Summary** : tableau du nombre de findings par sévérité, calculé avec `jq`.
-6. **Artefact** : les trois fichiers horodatés, conservés 90 jours.
-7. **Upload SARIF** : envoi vers l'onglet Security (voir 3.5).
+6. **Artefact** : les trois fichiers horodatés, conservés **7 jours** (maximum autorisé par le dépôt).
+7. **Upload SARIF** : désactivé par défaut (voir 3.5).
 
 ### 3.4 Rapports produits
 
@@ -61,15 +61,19 @@ Nom des fichiers : `reports/trivy/trivy-repo-AAAAMMJJTHHMMSSZ.{txt,json,sarif}` 
 
 Où les trouver : page du run → **Summary** (métriques) → **Artifacts** (fichiers).
 
-Les rapports sont écrits sur le runner puis publiés en artefacts : le workflow **ne commite rien** (`main` est protégée). Pour archiver un rapport dans le dépôt (par exemple celui qui sert de comparaison avec le scan initial du jalon 1), le télécharger et l'ajouter dans `reports/trivy/` via une PR.
+Les rapports sont écrits sur le runner puis publiés en artefacts. Le workflow **ne les commite pas dans le dépôt** : `main` est protégée (pas de commit direct) et lui donner `contents: write` élargirait ses droits, ce qui va à l'encontre du moindre privilège.
 
-### 3.5 Upload SARIF et onglet Security
+**Les artefacts expirent après 7 jours.** Pour garder une trace durable (scan de référence, étapes marquantes de la progression, comparaison avec le scan initial du jalon 1), télécharger les rapports et les ajouter dans `reports/trivy/` via une PR.
 
-L'upload est en `continue-on-error: true`. Personne dans le groupe n'est admin du dépôt, donc GitHub Code Security peut ne pas être activable. Dans ce cas, ce step passe en avertissement et le reste du workflow reste valide : le Job Summary et les artefacts suffisent pour le sujet.
+### 3.5 Upload SARIF et onglet Security (désactivé)
 
-À faire après le premier run : regarder ce step, puis noter dans `SECURITY.md` s'il fonctionne ou non, et pourquoi.
+Le dépôt n'a pas **GitHub Code Security** et personne dans le groupe n'est admin : GitHub refuse l'upload (« Code Security must be enabled for this repository to use code scanning »). L'envoi vers l'onglet Security est donc **désactivé par défaut** par le flag `UPLOAD_SARIF: "false"` en haut du workflow.
 
-Chaque job envoie son SARIF avec une **catégorie** distincte (`trivy-repo`, `trivy-image`). Sans cela, le second upload écraserait le premier.
+Le fichier `.sarif` est quand même produit et disponible dans les artefacts, donc rien n'est perdu.
+
+Pour l'activer si Code Security est un jour disponible : passer `UPLOAD_SARIF` à `"true"` **et** ajouter `actions: read` et `security-events: write` aux permissions des deux jobs (ils ont été retirés pour respecter le moindre privilège). Chaque job envoie son SARIF avec une **catégorie** distincte (`trivy-repo`, `trivy-image`), sinon le second upload écraserait le premier.
+
+Cette limite est à documenter dans `SECURITY.md` : le Job Summary et les artefacts remplacent l'onglet Security.
 
 ### 3.6 Choix de sécurité du workflow
 
@@ -135,5 +139,7 @@ Le fichier est livré **sans entrée active**. Règles :
 ## 8. Limites et suite
 
 - Ce workflow **ne protège rien** : il mesure.
+- **Artefacts éphémères** : 7 jours seulement ; les rapports importants doivent être archivés dans `reports/trivy/`.
+- **Pas d'onglet Security** : Code Security n'est pas activé sur le dépôt (voir 3.5).
 - Trivy ne remplace ni un SAST (Semgrep) ni un scan de secrets dédié (Gitleaks).
 - Suite : `sec_ci.yml` avec les trois gates et la stratégie de seuils, puis `sec_cd.yml`.

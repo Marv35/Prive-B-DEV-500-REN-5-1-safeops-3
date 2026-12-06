@@ -1,0 +1,139 @@
+# Automatisation des scans Trivy
+
+Ce document décrit le workflow Trivy en place, pourquoi il est construit ainsi, et comment l'utiliser.
+
+---
+
+## 1. Objectif
+
+VAmPI est **volontairement vulnérable** : un scan trouvera toujours des findings. Les scans Trivy servent donc à **mesurer l'avancement des corrections**, pas à bloquer. Ils tournent sur GitHub, sans clone ni installation locale.
+
+> Mode actuel : **reporting only**. Le blocage (gates) viendra avec `sec_ci.yml` et la stratégie de seuils de `SECURITY.md`.
+
+## 2. Fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `.github/workflows/trivy_scan.yml` | Scans Trivy automatiques (dépôt + image) |
+| `.trivyignore` | Gestion ciblée des faux positifs (vide au départ) |
+| `docs/AUTOMATISATION_TRIVY.md` | Ce document |
+
+La mise à jour automatique des dépendances (Dependabot) est documentée séparément dans `docs/DEPENDABOT.md`.
+
+## 3. Le workflow `trivy_scan.yml`
+
+### 3.1 Déclencheurs
+
+| Événement | Pourquoi |
+|---|---|
+| `push` sur `main` | Le sujet impose un déclenchement sur `main` ; mesure après chaque merge |
+| `pull_request` vers `main` | Voir l'effet d'une correction **avant** de merger |
+| `workflow_dispatch` | Lancement manuel : onglet **Actions** → **Trivy scan** → **Run workflow** |
+
+Les branches de travail n'ont pas leur propre run : leur résultat apparaît dès qu'une PR est ouverte. Cela évite les runs en double.
+
+`concurrency` annule les anciens runs d'une PR quand on pousse à nouveau, mais **jamais** ceux de `main`, pour ne perdre aucun point de mesure.
+
+### 3.2 Deux jobs indépendants
+
+Ils tournent **en parallèle** (exigence « jobs séparés par responsabilité »).
+
+| Job | Cible | Scanners | Condition |
+|---|---|---|---|
+| `trivy-repo` | Le dépôt (`trivy fs`) | vulnérabilités, secrets, misconfigurations | Toujours |
+| `trivy-image` | L'image Docker (`trivy image`) | vulnérabilités, secrets | Si un `Dockerfile` existe (cas actuel : oui) |
+
+Le Dockerfile existe (issue #10) : `trivy-image` construit l'image **localement sur le runner** (`vampi:scan`), la scanne, et ne la publie nulle part (la publication sur GHCR relève de `sec_cd.yml`). Le step « Vérifier la présence du Dockerfile » reste un garde-fou : si le Dockerfile est absent d'une branche, le job se termine vert avec une note, sans erreur.
+
+### 3.3 Étapes de chaque job
+
+1. **Checkout code** : récupère le code (`persist-credentials: false` pour ne pas laisser le token dans la config git).
+2. **Install Trivy** : avec cache de la base de vulnérabilités.
+3. **Scan** : un seul scan en JSON, avec `--exit-code 0`.
+4. **Conversion** : `trivy convert` produit le rapport **table** (`.txt`) et le **SARIF** à partir du JSON. Un seul scan garantit que les trois formats sont cohérents.
+5. **Job Summary** : tableau du nombre de findings par sévérité, calculé avec `jq`.
+6. **Artefact** : les trois fichiers horodatés, conservés 90 jours.
+7. **Upload SARIF** : envoi vers l'onglet Security (voir 3.5).
+
+### 3.4 Rapports produits
+
+Nom des fichiers : `reports/trivy/trivy-repo-AAAAMMJJTHHMMSSZ.{txt,json,sarif}` et `reports/trivy/trivy-image-AAAAMMJJTHHMMSSZ.{txt,json,sarif}` (heure UTC). Le chemin `reports/trivy/` est celui du dépôt, ce qui permet de commiter un rapport en gardant le même nom.
+
+Où les trouver : page du run → **Summary** (métriques) → **Artifacts** (fichiers).
+
+Les rapports sont écrits sur le runner puis publiés en artefacts : le workflow **ne commite rien** (`main` est protégée). Pour archiver un rapport dans le dépôt (par exemple celui qui sert de comparaison avec le scan initial du jalon 1), le télécharger et l'ajouter dans `reports/trivy/` via une PR.
+
+### 3.5 Upload SARIF et onglet Security
+
+L'upload est en `continue-on-error: true`. Personne dans le groupe n'est admin du dépôt, donc GitHub Code Security peut ne pas être activable. Dans ce cas, ce step passe en avertissement et le reste du workflow reste valide : le Job Summary et les artefacts suffisent pour le sujet.
+
+À faire après le premier run : regarder ce step, puis noter dans `SECURITY.md` s'il fonctionne ou non, et pourquoi.
+
+Chaque job envoie son SARIF avec une **catégorie** distincte (`trivy-repo`, `trivy-image`). Sans cela, le second upload écraserait le premier.
+
+### 3.6 Choix de sécurité du workflow
+
+| Choix | Raison |
+|---|---|
+| `permissions: {}` global, puis droits minimaux par job | Moindre privilège : un workflow compromis ne peut ni écrire dans le code ni créer de release |
+| Actions épinglées par SHA complet | Un tag (`v4`) peut être déplacé vers du code malveillant, un hash de commit non |
+| Runner `ubuntu-latest` | Machine éphémère, détruite après le run |
+| `timeout-minutes: 10` | Respecte la limite de durée du sujet |
+| Cache de la base Trivy | Évite de retélécharger la base à chaque run |
+| Aucun secret utilisé | Trivy n'en a pas besoin ; le `GITHUB_TOKEN` automatique suffit |
+
+## 4. Faux positifs : `.trivyignore`
+
+Le fichier est livré **sans entrée active**. Règles :
+
+- une entrée par ligne (CVE ou identifiant de misconfiguration) ;
+- toujours un commentaire au-dessus : raison, risque, auteur, date, PR de validation ;
+- une date d'expiration `exp:AAAA-MM-JJ` pour forcer la réévaluation ;
+- on n'ignore jamais pour « faire passer le pipeline » : on ne baisse pas les seuils globaux.
+
+## 5. Lire les résultats
+
+1. Page du run → **Summary** : le tableau donne le nombre de findings par sévérité. Comparer avec le run précédent montre la progression.
+2. **Artifacts** → télécharger le `.txt` pour le détail (paquet, version installée, version corrigée).
+3. Pour une CVE : vérifier si le composant est réellement utilisé et exposé dans VAmPI, et si une version corrigée existe. Si la mise à jour casse l'application, adapter le code ou documenter la dette de sécurité (voir `docs/DEPENDABOT.md`).
+4. Rappel : avec `vulnerable=1`, certaines vulnérabilités applicatives sont **intentionnelles** et ne sont pas des erreurs de dépendance.
+
+## 6. Remarques sur les fichiers d'origine
+
+- **`docker-image.yml` (VAmPI d'origine) : ne doit pas être dans `.github/workflows/`.** Il se déclenche sur `master`, publie sur Docker Hub avec des secrets `DOCKERHUB_*` et n'épingle aucune action. Le sujet précise que tout ce qui est dans `.github/workflows/` est évalué comme production de l'équipe.
+- **`Dockerfile` (issue #10)** : image Alpine épinglée par digest, multi-stage, utilisateur non-root. C'est lui que construit le job `trivy-image`. Les CVE restantes viennent des dépendances de `requirements.txt` (Flask, PyJWT, Werkzeug), pas du système.
+- **`docker-compose.yaml`** : le sujet nomme le livrable `docker-compose.yml` (Compose accepte les deux, mais autant suivre le sujet). Les ports sont publiés sur toutes les interfaces ; avec le mode debug de Flask actif, lier les ports à `127.0.0.1` (`"127.0.0.1:5002:5000"`) évite d'exposer l'application au réseau local.
+
+## 7. Glossaire
+
+**Trivy** : scanner open source qui détecte vulnérabilités connues, secrets exposés et mauvaises configurations.
+
+**CVE** : identifiant public d'une vulnérabilité connue. **CVSS** : score de gravité de 0 à 10 dont découlent LOW, MEDIUM, HIGH, CRITICAL.
+
+**SCA** : analyse des dépendances. **SAST** : analyse du code source sans l'exécuter.
+
+**SARIF** : format JSON standard des résultats d'outils de sécurité, lisible par GitHub.
+
+**Code scanning** : fonctionnalité GitHub qui affiche ces résultats dans l'onglet Security.
+
+**Runner éphémère** : machine créée pour un job puis détruite.
+
+**`GITHUB_TOKEN`** : jeton temporaire du workflow, dont `permissions` règle les droits.
+
+**Artefact** : fichier produit par un run et conservé pour téléchargement.
+
+**Job Summary** : page Markdown affichée sur la page du run.
+
+**Reporting only / bloquant** : un contrôle reporting only produit un rapport sans faire échouer le pipeline ; un contrôle bloquant le fait échouer au-delà d'un seuil.
+
+**Faux positif** : alerte qui n'est pas une vraie vulnérabilité dans notre contexte.
+
+**Épinglage par SHA** : référencer une action par le hash de son commit plutôt que par un tag modifiable.
+
+**Moindre privilège** : ne donner que les droits strictement nécessaires.
+
+## 8. Limites et suite
+
+- Ce workflow **ne protège rien** : il mesure.
+- Trivy ne remplace ni un SAST (Semgrep) ni un scan de secrets dédié (Gitleaks).
+- Suite : `sec_ci.yml` avec les trois gates et la stratégie de seuils, puis `sec_cd.yml`.

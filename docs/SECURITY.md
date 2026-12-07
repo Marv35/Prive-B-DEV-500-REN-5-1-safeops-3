@@ -156,6 +156,76 @@ Hooks de [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) `v6.
 
 ---
 
-## 2. [À compléter : nom du mécanisme (outil)]
+## 2. Mises à jour automatiques des dépendances (Dependabot)
 
-<!-- À rédiger : Objectif, Méthode et outil, Limites. -->
+[Dependabot](https://docs.github.com/en/code-security/dependabot/dependabot-version-updates) ouvre automatiquement une pull request quand une version plus récente d'une dépendance existe. Chaque PR suit les règles du [CONTRIBUTING.md](../../CONTRIBUTING.md) : relue par un autre membre de l'équipe avant fusion, aucune fusion automatique.
+
+- **Configuration** : [.github/dependabot.yml](../../.github/dependabot.yml)
+- **Documentation détaillée** : [DEPENDABOT.md](../DEPENDABOT.md)
+
+Les limites communes à tous les mécanismes sont regroupées en [2.3](#23-limites-communes-à-dependabot).
+
+### 2.1 Mises à jour de versions (pip, GitHub Actions, Docker)
+
+#### Objectif
+
+Réduire le temps pendant lequel le projet utilise une dépendance vulnérable ou obsolète. VAmPI repose sur des versions anciennes (`flask==2.2.2`, `PyJWT==2.6.0`, `sqlalchemy==2.0.2`...) : sans suivi, les correctifs publiés ensuite ne sont jamais intégrés. Pour les actions et l'image Docker, l'enjeu est de garder des références épinglées par hash sans les laisser vieillir.
+
+#### Méthode et outil
+
+- **Outil** : Dependabot *version updates*, service intégré à GitHub
+- **Déclenchement** : chaque lundi à 06:00 (Europe/Paris)
+- **Écosystèmes surveillés** :
+
+| Écosystème | Fichier surveillé | Préfixe de commit |
+| --- | --- | --- |
+| `pip` | [requirements.txt](../../requirements.txt) | `chore(deps)` |
+| `github-actions` | [.github/workflows/](../../.github/workflows/) | `ci(deps)` |
+| `docker` | [Dockerfile](../../Dockerfile) | `build(deps)` |
+
+- **Délai de carence** : pour `pip`, une version publiée depuis moins de 7 jours n'est pas proposée (`cooldown`), afin de laisser le temps de repérer une version défectueuse ou malveillante.
+- **Image Docker** : le tag et le digest sont écrits directement dans chaque `FROM` du Dockerfile, car Dependabot ne résout pas les variables `ARG`.
+- **Utilisation** : rien à lancer. Pour forcer une vérification : *Insights > Dependency graph > Dependabot > Check for updates*.
+
+#### Limites
+
+- **Seules les versions sont proposées.** Dependabot ne dit pas si la nouvelle version est exempte de vulnérabilités : c'est le rôle du scan Trivy.
+- **Les dépendances non épinglées sont ignorées.** Une ligne de `requirements.txt` sans version exacte (`swagger-ui-bundle`, `pre-commit`) ne reçoit aucune PR.
+- **Les dépendances indirectes ne sont pas suivies.** Un paquet installé par un autre (par exemple `Werkzeug`, tiré par Flask) n'a pas de PR dédiée.
+- **Les hooks pre-commit ne sont pas couverts.** Les versions (`rev`) de [.pre-commit-config.yaml](../../.pre-commit-config.yaml) se mettent à jour à la main.
+- **L'image Docker est écrite deux fois** (étape `builder` et étape finale) : une PR qui ne modifie qu'une des deux lignes doit être refusée.
+
+### 2.2 Mises à jour bloquantes et dettes de sécurité
+
+#### Objectif
+
+Une mise à jour peut casser VAmPI, dont le code n'est pas réécrit. Le blocage ne doit ni passer inaperçu, ni être résolu en abaissant un seuil ou en désactivant un contrôle : il doit être expliqué et suivi.
+
+#### Méthode et outil
+
+- **Règle de décision** :
+  1. la mise à jour passe les contrôles : fusion après relecture ;
+  2. elle casse VAmPI et le code peut être adapté : adaptation dans la même PR ;
+  3. l'adaptation sort du périmètre : la PR n'est pas fusionnée, une dette est inscrite dans le registre ci-dessous, puis la PR est fermée avec un lien vers cette entrée.
+- **Informations obligatoires** : dépendance, versions actuelle et visée, CVE, risque, motif du blocage, statut.
+- **Mise à jour du registre** : dans la même pull request que la décision.
+
+**Registre des dettes de sécurité**
+
+| Dépendance | Version actuelle | Version visée | CVE | Risque | Motif du blocage | Statut |
+| --- | --- | --- | --- | --- | --- | --- |
+| *Aucune dette confirmée à ce jour* | | | | | | |
+
+Les dépendances à surveiller en priorité, relevées dans le [rapport Trivy](../../reports/trivy/trivy-2026-12-03_0028.txt), sont `PyJWT` (`2.6.0`), `Flask` (`2.2.2`) et `Werkzeug` (`2.2.3`). Elles ne sont ajoutées au registre qu'une fois la mise à jour testée et refusée avec un motif factuel.
+
+#### Limites
+
+- **Le registre est tenu à la main.** Rien ne vérifie qu'une PR refusée y a été inscrite.
+- **Une dette documentée reste une vulnérabilité.** L'inscription justifie le blocage mais ne corrige rien.
+
+### 2.3 Limites communes à Dependabot
+
+- **Dependabot alerts et security updates ne sont pas activés.** Ces fonctions se règlent dans *Settings > Code security*, réservé aux administrateurs, et l'équipe n'a pas ces droits. Seules les mises à jour de versions fonctionnent, via le fichier de configuration. Si un administrateur les active, cette section devra être mise à jour.
+- **Pas de PR de correction ciblée.** Quand une CVE touche une version déjà installée, aucune PR dédiée n'est ouverte : la détection repose sur les scans Trivy.
+- **Une PR n'a de valeur que si elle est testée.** Tant qu'aucune étape de CI ne s'exécute sur les pull requests, la validation repose sur un test manuel (`docker compose up --build`).
+- **Dependabot s'exécute chez GitHub**, pas sur les runners *self-hosted* Epitech : sa disponibilité ne dépend pas de nous.

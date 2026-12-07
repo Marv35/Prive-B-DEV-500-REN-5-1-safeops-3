@@ -1,17 +1,69 @@
-FROM python:3.11-alpine as builder
-RUN apk --update add bash nano g++
-COPY ./requirements.txt /vampi/requirements.txt
-WORKDIR /vampi
-RUN pip install -r requirements.txt
+# syntax=docker/dockerfile:1
+#
+# Image durcie de VAmPI (issue #10).
+# - Base minimale et maintenue : Python 3.11 sur Alpine, épinglée par version ET par digest.
+# - Build multi-stage : les outils de construction restent dans l'étape « builder ».
+# - Exécution sans privilèges : utilisateur dédié, non-root, sans shell de connexion.
 
-# Build a fresh container, copying across files & compiled parts
-FROM python:3.11-alpine
-COPY . /vampi
+ARG PYTHON_IMAGE=python:3.11.18-alpine3.24@sha256:7fbad8e4652eae0186429a6f26cf5b23e27e8c6fd7ac4d0cfd7a6988cdeea1e1
+
+# ---------------------------------------------------------------------------
+# Étape 1 : builder — installe les dépendances Python dans un environnement virtuel
+# ---------------------------------------------------------------------------
+FROM ${PYTHON_IMAGE} AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+COPY requirements.txt .
+
+# pre-commit est un outil de développement : il est retiré de la liste avant installation.
+# pip et setuptools (installés d'office par venv) sont ensuite supprimés : inutiles à l'exécution.
+RUN grep -v '^pre-commit' requirements.txt > requirements-runtime.txt \
+ && python -m venv /opt/venv \
+ && /opt/venv/bin/pip install -r requirements-runtime.txt \
+ && /opt/venv/bin/pip uninstall -y setuptools pip
+
+# ---------------------------------------------------------------------------
+# Étape 2 : image finale — uniquement l'interpréteur, les dépendances et le code
+# ---------------------------------------------------------------------------
+FROM ${PYTHON_IMAGE}
+
+# Variables par défaut : instance NON vulnérable (sécurisée par défaut).
+# docker-compose.yaml les surcharge pour chaque service.
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    vulnerable=0 \
+    tokentimetolive=60
+
+# 1. Applique les correctifs de sécurité Alpine publiés depuis la création de l'image
+#    de base (openssl, busybox, zlib...), sans conserver de cache.
+# 2. Crée un utilisateur système dédié (UID/GID fixes, pas de mot de passe, pas de shell).
+# 3. Retire pip/setuptools/wheel de l'image de base : rien ne doit pouvoir
+#    installer de paquet dans l'image finale.
+RUN apk upgrade --no-cache \
+ && addgroup -S -g 10001 vampi \
+ && adduser -S -D -H -u 10001 -G vampi -s /sbin/nologin vampi \
+ && python -m pip uninstall -y pip setuptools wheel
+
+COPY --from=builder /opt/venv /opt/venv
+
 WORKDIR /vampi
-COPY --from=builder /usr/local/lib /usr/local/lib
-COPY --from=builder /usr/local/bin /usr/local/bin
-ENV vulnerable=1
-ENV tokentimetolive=60
+
+# Le code appartient à root et reste en lecture seule pour l'utilisateur vampi.
+# Seul le dossier database/ (base SQLite créée par /createdb) lui est accessible en écriture.
+COPY . .
+RUN chown vampi:vampi database \
+ && chmod 0750 database
+
+USER vampi:vampi
+
+EXPOSE 5000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/', timeout=3)"]
 
 ENTRYPOINT ["python"]
 CMD ["app.py"]

@@ -44,7 +44,7 @@ updates:
       - "ErwannJouet"
     schedule:
       interval: "weekly"
-      day: "Tuesday"
+      day: "tuesday"
       time: "06:00"
       timezone: "Europe/Paris"
     labels: ["dependencies", "docker"]

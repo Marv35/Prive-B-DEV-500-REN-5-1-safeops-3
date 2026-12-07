@@ -1,0 +1,194 @@
+name: Trivy scan
+
+# Scans de suivi (REPORTING ONLY) : ne bloquent JAMAIS le pipeline.
+# VAmPI est volontairement vulnerable : on mesure l'avancement des corrections.
+# Le blocage (gates) viendra avec sec_ci.yml / sec_cd.yml.
+# Rapports ecrits dans reports/trivy/ (sur le runner), publies en artefacts.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:   # lancement manuel : onglet Actions > Trivy scan > Run workflow
+
+# Upload SARIF vers l'onglet Security : uniquement sur le depot perso (miroir).
+# Le depot Epitech n'a pas GitHub Code Security (pas de droits admin) : GitHub
+# refuse l'upload. Sur Epitech les steps d'upload sont donc ignores (skipped).
+env:
+  SARIF_UPLOAD_REPO: Marv35/Prive-B-DEV-500-REN-5-1-safeops-3
+
+# Permissions minimales par defaut pour tout le workflow
+permissions:
+  contents: read
+
+concurrency:
+  group: trivy-${{ github.ref }}
+  # on annule les anciens runs d'une PR, jamais ceux de main
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  trivy-repo:
+    name: Trivy - scan du depot (code, secrets, misconfig)
+    runs-on: ubuntu-latest   # runner ephemere
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read            # requis par l'upload SARIF sur un depot prive
+      security-events: write   # uniquement pour l'upload SARIF vers l'onglet Security
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Trivy (cache de la base de vulnerabilites)
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          cache: true
+
+      - name: Scan Trivy du depot (JSON)
+        run: |
+          set -euo pipefail
+          TS=$(date -u +%Y%m%dT%H%M%SZ)
+          echo "TS=${TS}" >> "$GITHUB_ENV"
+          mkdir -p reports/trivy
+          # exit-code 0 : on mesure, on ne bloque pas
+          trivy fs \
+            --scanners vuln,secret,misconfig \
+            --format json \
+            --output "reports/trivy/trivy-repo-${TS}.json" \
+            --exit-code 0 \
+            .
+
+      - name: Convertir le rapport (table + SARIF)
+        run: |
+          set -euo pipefail
+          trivy convert --format table --output "reports/trivy/trivy-repo-${TS}.txt"   "reports/trivy/trivy-repo-${TS}.json"
+          trivy convert --format sarif --output "reports/trivy/trivy-repo-${TS}.sarif" "reports/trivy/trivy-repo-${TS}.json"
+
+      - name: Publier les metriques dans le Job Summary
+        run: |
+          set -euo pipefail
+          F="reports/trivy/trivy-repo-${TS}.json"
+          {
+            echo "## Trivy - depot (${TS})"
+            echo ""
+            echo "Mode **reporting only** : aucun blocage, suivi de l'avancement des corrections."
+            echo ""
+            echo "| Severite | Vulnerabilites (CVE) | Secrets | Misconfigurations |"
+            echo "|---|---:|---:|---:|"
+            for sev in CRITICAL HIGH MEDIUM LOW UNKNOWN; do
+              v=$(jq "[.Results[]?.Vulnerabilities[]? | select(.Severity==\"$sev\")] | length" "$F")
+              s=$(jq "[.Results[]?.Secrets[]? | select(.Severity==\"$sev\")] | length" "$F")
+              m=$(jq "[.Results[]?.Misconfigurations[]? | select(.Severity==\"$sev\")] | length" "$F")
+              echo "| $sev | $v | $s | $m |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sauvegarder les rapports horodates (artefact)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-repo-reports-${{ env.TS }}
+          path: reports/trivy/trivy-repo-${{ env.TS }}.*
+          if-no-files-found: error
+          retention-days: 7   # maximum autorise par le depot
+
+      # Uniquement sur le depot perso (voir SARIF_UPLOAD_REPO en haut du fichier).
+      - name: Envoyer le SARIF vers l'onglet Security
+        if: ${{ !cancelled() && github.repository == env.SARIF_UPLOAD_REPO }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: reports/trivy/trivy-repo-${{ env.TS }}.sarif
+          category: trivy-repo
+
+  trivy-image:
+    name: Trivy - scan de l'image Docker (si Dockerfile present)
+    runs-on: ubuntu-latest   # runner ephemere
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read            # requis par l'upload SARIF sur un depot prive
+      security-events: write   # uniquement pour l'upload SARIF vers l'onglet Security
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Garde-fou : si le Dockerfile est absent de la branche, les steps suivants sont ignores.
+      - name: Verifier la presence du Dockerfile
+        id: check
+        run: |
+          if [ -f Dockerfile ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Aucun Dockerfile : scan d'image ignore." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build de l'image (local au runner, sans publication)
+        if: steps.check.outputs.exists == 'true'
+        run: docker build --tag vampi:scan .
+
+      - name: Install Trivy (cache de la base de vulnerabilites)
+        if: steps.check.outputs.exists == 'true'
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          cache: true
+
+      - name: Scan Trivy de l'image (JSON)
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          set -euo pipefail
+          TS=$(date -u +%Y%m%dT%H%M%SZ)
+          echo "TS=${TS}" >> "$GITHUB_ENV"
+          mkdir -p reports/trivy
+          trivy image \
+            --scanners vuln,secret \
+            --format json \
+            --output "reports/trivy/trivy-image-${TS}.json" \
+            --exit-code 0 \
+            vampi:scan
+
+      - name: Convertir le rapport (table + SARIF)
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          set -euo pipefail
+          trivy convert --format table --output "reports/trivy/trivy-image-${TS}.txt"   "reports/trivy/trivy-image-${TS}.json"
+          trivy convert --format sarif --output "reports/trivy/trivy-image-${TS}.sarif" "reports/trivy/trivy-image-${TS}.json"
+
+      - name: Publier les metriques dans le Job Summary
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          set -euo pipefail
+          F="reports/trivy/trivy-image-${TS}.json"
+          {
+            echo "## Trivy - image Docker (${TS})"
+            echo ""
+            echo "Mode **reporting only** : aucun blocage, suivi de l'avancement des corrections."
+            echo ""
+            echo "| Severite | Vulnerabilites (CVE) | Secrets |"
+            echo "|---|---:|---:|"
+            for sev in CRITICAL HIGH MEDIUM LOW UNKNOWN; do
+              v=$(jq "[.Results[]?.Vulnerabilities[]? | select(.Severity==\"$sev\")] | length" "$F")
+              s=$(jq "[.Results[]?.Secrets[]? | select(.Severity==\"$sev\")] | length" "$F")
+              echo "| $sev | $v | $s |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sauvegarder les rapports horodates (artefact)
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-image-reports-${{ env.TS }}
+          path: reports/trivy/trivy-image-${{ env.TS }}.*
+          if-no-files-found: error
+          retention-days: 7   # maximum autorise par le depot
+
+      # Uniquement sur le depot perso (voir SARIF_UPLOAD_REPO en haut du fichier).
+      - name: Envoyer le SARIF vers l'onglet Security
+        if: ${{ !cancelled() && steps.check.outputs.exists == 'true' && github.repository == env.SARIF_UPLOAD_REPO }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: reports/trivy/trivy-image-${{ env.TS }}.sarif
+          category: trivy-image

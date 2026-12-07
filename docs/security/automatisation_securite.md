@@ -8,7 +8,7 @@ Ce document décrit le workflow Trivy en place, pourquoi il est construit ainsi,
 
 VAmPI est **volontairement vulnérable** : un scan trouvera toujours des findings. Les scans Trivy servent donc à **mesurer l'avancement des corrections**, pas à bloquer. Ils tournent sur GitHub, sans clone ni installation locale.
 
-> Mode actuel : **reporting only**. Le blocage (gates) viendra avec `sec_ci.yml` et la stratégie de seuils de `SECURITY.md`.
+> Mode actuel : **reporting only**. Le blocage (gates) viendra avec `sec_ci.yml` / `sec_cd.yml` et la stratégie de seuils de `SECURITY.md`.
 
 ## 2. Fichiers
 
@@ -43,7 +43,7 @@ Ils tournent **en parallèle** (exigence « jobs séparés par responsabilité �
 | `trivy-repo` | Le dépôt (`trivy fs`) | vulnérabilités, secrets, misconfigurations | Toujours |
 | `trivy-image` | L'image Docker (`trivy image`) | vulnérabilités, secrets | Si un `Dockerfile` existe (cas actuel : oui) |
 
-Le Dockerfile existe (issue #10) : `trivy-image` construit l'image **localement sur le runner** (`vampi:scan`), la scanne, et ne la publie nulle part (la publication sur GHCR relève de `sec_cd.yml`). Le step « Vérifier la présence du Dockerfile » reste un garde-fou : si le Dockerfile est absent d'une branche, le job se termine vert avec une note, sans erreur.
+Le `Dockerfile` existe (issue #10) : `trivy-image` construit l'image **localement sur le runner** (`vampi:scan`), la scanne, et ne la publie nulle part (la publication sur GHCR relève de `sec_cd.yml`). Le step « Vérifier la présence du Dockerfile » reste un garde-fou : si le `Dockerfile` est absent d'une branche, le job se termine vert avec une note, sans erreur.
 
 ### 3.3 Étapes de chaque job
 
@@ -53,7 +53,7 @@ Le Dockerfile existe (issue #10) : `trivy-image` construit l'image **localement 
 4. **Conversion** : `trivy convert` produit le rapport **table** (`.txt`) et le **SARIF** à partir du JSON. Un seul scan garantit que les trois formats sont cohérents.
 5. **Job Summary** : tableau du nombre de findings par sévérité, calculé avec `jq`.
 6. **Artefact** : les trois fichiers horodatés, conservés **7 jours** (maximum autorisé par le dépôt).
-7. **Upload SARIF** : désactivé par défaut (voir 3.5).
+7. **Upload SARIF** : exécuté uniquement sur le dépôt miroir personnel (voir 3.5).
 
 ### 3.4 Rapports produits
 
@@ -65,21 +65,21 @@ Les rapports sont écrits sur le runner puis publiés en artefacts. Le workflow 
 
 **Les artefacts expirent après 7 jours.** Pour garder une trace durable (scan de référence, étapes marquantes de la progression, comparaison avec le scan initial du jalon 1), télécharger les rapports et les ajouter dans `reports/trivy/` via une PR.
 
-### 3.5 Upload SARIF et onglet Security (désactivé)
+### 3.5 Upload SARIF et onglet Security
 
-Le dépôt n'a pas **GitHub Code Security** et personne dans le groupe n'est admin : GitHub refuse l'upload (« Code Security must be enabled for this repository to use code scanning »). L'envoi vers l'onglet Security est donc **désactivé par défaut** par le flag `UPLOAD_SARIF: "false"` en haut du workflow.
+Le dépôt Epitech n'a pas **GitHub Code Security** activé et personne dans l'équipe n'a les droits admin : GitHub y refuse l'upload (« Code Security must be enabled for this repository to use code scanning »).
 
-Le fichier `.sarif` est quand même produit et disponible dans les artefacts, donc rien n'est perdu.
+Pour contourner cette limite sans provoquer d'erreur sur le dépôt d'évaluation, le workflow contrôle la variable `SARIF_UPLOAD_REPO` :
+- **Sur le dépôt personnel (miroir)** : la condition `github.repository == env.SARIF_UPLOAD_REPO` est vraie ; les fichiers `.sarif` sont envoyés vers l'onglet **Security** avec une **catégorie** distincte par job (`trivy-repo` et `trivy-image`) afin d'éviter qu'un upload n'écrase l'autre.
+- **Sur le dépôt Epitech** : l'étape d'upload est automatiquement ignorée (*skipped*). Le fichier `.sarif` reste malgré tout généré et téléchargeable dans les artefacts.
 
-Pour l'activer si Code Security est un jour disponible : passer `UPLOAD_SARIF` à `"true"` **et** ajouter `actions: read` et `security-events: write` aux permissions des deux jobs (ils ont été retirés pour respecter le moindre privilège). Chaque job envoie son SARIF avec une **catégorie** distincte (`trivy-repo`, `trivy-image`), sinon le second upload écraserait le premier.
-
-Cette limite est à documenter dans `SECURITY.md` : le Job Summary et les artefacts remplacent l'onglet Security.
+Cette différence d'environnement est documentée dans `SECURITY.md` : le Job Summary et les artefacts garantissent la traçabilité des résultats sur le dépôt Epitech.
 
 ### 3.6 Choix de sécurité du workflow
 
 | Choix | Raison |
 |---|---|
-| `permissions: {}` global, puis droits minimaux par job | Moindre privilège : un workflow compromis ne peut ni écrire dans le code ni créer de release |
+| `permissions: contents: read` global + droits ciblés par job | Moindre privilège : `actions: read` et `security-events: write` sont restreints aux jobs effectuant l'upload SARIF, sans aucun droit d'écriture sur le code (`contents: write` absent) |
 | Actions épinglées par SHA complet | Un tag (`v4`) peut être déplacé vers du code malveillant, un hash de commit non |
 | Runner `ubuntu-latest` | Machine éphémère, détruite après le run |
 | `timeout-minutes: 10` | Respecte la limite de durée du sujet |
@@ -140,6 +140,6 @@ Le fichier est livré **sans entrée active**. Règles :
 
 - Ce workflow **ne protège rien** : il mesure.
 - **Artefacts éphémères** : 7 jours seulement ; les rapports importants doivent être archivés dans `reports/trivy/`.
-- **Pas d'onglet Security** : Code Security n'est pas activé sur le dépôt (voir 3.5).
+- **Onglet Security conditionnel** : actif uniquement sur le dépôt miroir personnel (ignoré sur le dépôt Epitech faute de Code Security, voir 3.5).
 - Trivy ne remplace ni un SAST (Semgrep) ni un scan de secrets dédié (Gitleaks).
 - Suite : `sec_ci.yml` avec les trois gates et la stratégie de seuils, puis `sec_cd.yml`.

@@ -53,12 +53,6 @@ Chaque mécanisme a sa propre section, avec **trois rubriques obligatoires** :
 - <Ce qui reste non vérifié ou hors de notre contrôle.>
 ```
 
----
-
-## Mécanismes en place
-
-<!-- Ajoutez les sections des mécanismes ci-dessous, en suivant le modèle. -->
-
 ## 1. Contrôles locaux avant commit (pre-commit)
 
 Des hooks [pre-commit](https://pre-commit.com) s'exécutent automatiquement à chaque `git commit`. Si l'un d'eux échoue, le commit est refusé.
@@ -150,10 +144,6 @@ Hooks de [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) `v6.
 - **Il n'y a pas de contrôle côté serveur.** Aucune étape de CI ne relance ces contrôles sur les pull requests. Un commit qui a échappé aux hooks locaux arrive donc tel quel sur GitHub.
 - **Les dépendances externes ne sont pas contrôlées.** Les hooks sont téléchargés depuis GitHub à la version épinglée par un tag (`rev`). Un tag peut être déplacé par le mainteneur du dépôt distant ; seul un épinglage par hash de commit l'empêcherait.
 
-
-
-<!-- Fin de la section 1 (pre-commit). Ajoutez le mécanisme suivant en dessous, en suivant le modèle. -->
-
 ---
 
 ## 2. Mises à jour automatiques des dépendances (Dependabot)
@@ -208,13 +198,6 @@ Une mise à jour peut casser VAmPI, dont le code n'est pas réécrit. Le blocage
   2. elle casse VAmPI et le code peut être adapté : adaptation dans la même PR ;
   3. l'adaptation sort du périmètre : la PR n'est pas fusionnée, une dette est inscrite dans le registre ci-dessous, puis la PR est fermée avec un lien vers cette entrée.
 - **Informations obligatoires** : dépendance, versions actuelle et visée, CVE, risque, motif du blocage, statut.
-- **Mise à jour du registre** : dans la même pull request que la décision.
-
-**Registre des dettes de sécurité**
-
-| Dépendance | Version actuelle | Version visée | CVE | Risque | Motif du blocage | Statut |
-| --- | --- | --- | --- | --- | --- | --- |
-| *Aucune dette confirmée à ce jour* | | | | | | |
 
 Les dépendances à surveiller en priorité, relevées dans le [rapport Trivy](../../reports/trivy/trivy-2026-12-03_0028.txt), sont `PyJWT` (`2.6.0`), `Flask` (`2.2.2`) et `Werkzeug` (`2.2.3`). Elles ne sont ajoutées au registre qu'une fois la mise à jour testée et refusée avec un motif factuel.
 
@@ -222,10 +205,3 @@ Les dépendances à surveiller en priorité, relevées dans le [rapport Trivy](.
 
 - **Le registre est tenu à la main.** Rien ne vérifie qu'une PR refusée y a été inscrite.
 - **Une dette documentée reste une vulnérabilité.** L'inscription justifie le blocage mais ne corrige rien.
-
-### 2.3 Limites communes à Dependabot
-
-- **Dependabot alerts et security updates ne sont pas activés.** Ces fonctions se règlent dans *Settings > Code security*, réservé aux administrateurs, et l'équipe n'a pas ces droits. Seules les mises à jour de versions fonctionnent, via le fichier de configuration. Si un administrateur les active, cette section devra être mise à jour.
-- **Pas de PR de correction ciblée.** Quand une CVE touche une version déjà installée, aucune PR dédiée n'est ouverte : la détection repose sur les scans Trivy.
-- **Une PR n'a de valeur que si elle est testée.** Tant qu'aucune étape de CI ne s'exécute sur les pull requests, la validation repose sur un test manuel (`docker compose up --build`).
-- **Dependabot s'exécute chez GitHub**, pas sur les runners *self-hosted* Epitech : sa disponibilité ne dépend pas de nous.

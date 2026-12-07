@@ -6,6 +6,8 @@ sqlalchemy==2.0.2
 swagger-ui-bundle
 PyJWT==2.6.0
 markupsafe==2.1.2
+# Serveur WSGI de production utilisé dans l'image Docker (remplace le serveur de debug Flask)
+gunicorn==27.0.1
 
 # Ajout pour DevSecOPS
 pre-commit

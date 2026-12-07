@@ -6,6 +6,7 @@ updates:
     reviewers:
       - "arsicbt"
       - "Marv35"
+      - "ErwannJouet"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -23,6 +24,8 @@ updates:
     directory: "/"
     reviewers:
       - "arsicbt"
+      - "Marv35"
+      - "ErwannJouet"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -37,6 +40,8 @@ updates:
     directory: "/"
     reviewers:
       - "arsicbt"
+      - "Marv35"
+      - "ErwannJouet"
     schedule:
       interval: "weekly"
       day: "monday"

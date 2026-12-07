@@ -11,16 +11,15 @@ on:
     branches: [main]
   workflow_dispatch:   # lancement manuel : onglet Actions > Trivy scan > Run workflow
 
-# Upload SARIF vers l'onglet Security : DESACTIVE par defaut.
-# Le depot n'a pas GitHub Code Security (pas de droits admin), GitHub refuse l'upload.
-# Pour l'activer un jour : mettre "true" ET ajouter dans les permissions des 2 jobs
-#   actions: read
-#   security-events: write
+# Upload SARIF vers l'onglet Security : uniquement sur le depot perso (miroir).
+# Le depot Epitech n'a pas GitHub Code Security (pas de droits admin) : GitHub
+# refuse l'upload. Sur Epitech les steps d'upload sont donc ignores (skipped).
 env:
-  UPLOAD_SARIF: "false"
+  SARIF_UPLOAD_REPO: Marv35/Prive-B-DEV-500-REN-5-1-safeops-3
 
-# Aucun droit par defaut, chaque job declare le strict necessaire
-permissions: {}
+# Permissions minimales par defaut pour tout le workflow
+permissions:
+  contents: read
 
 concurrency:
   group: trivy-${{ github.ref }}
@@ -34,6 +33,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read            # requis par l'upload SARIF sur un depot prive
+      security-events: write   # uniquement pour l'upload SARIF vers l'onglet Security
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,10 +93,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7   # maximum autorise par le depot
 
-      # Bonus : onglet Security > Code scanning (voir UPLOAD_SARIF en haut du fichier).
+      # Uniquement sur le depot perso (voir SARIF_UPLOAD_REPO en haut du fichier).
       - name: Envoyer le SARIF vers l'onglet Security
-        if: env.UPLOAD_SARIF == 'true'
-        continue-on-error: true
+        if: ${{ !cancelled() && github.repository == env.SARIF_UPLOAD_REPO }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: reports/trivy/trivy-repo-${{ env.TS }}.sarif
@@ -107,6 +107,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read            # requis par l'upload SARIF sur un depot prive
+      security-events: write   # uniquement pour l'upload SARIF vers l'onglet Security
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,9 +185,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7   # maximum autorise par le depot
 
+      # Uniquement sur le depot perso (voir SARIF_UPLOAD_REPO en haut du fichier).
       - name: Envoyer le SARIF vers l'onglet Security
-        if: steps.check.outputs.exists == 'true' && env.UPLOAD_SARIF == 'true'
-        continue-on-error: true
+        if: ${{ !cancelled() && steps.check.outputs.exists == 'true' && github.repository == env.SARIF_UPLOAD_REPO }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: reports/trivy/trivy-image-${{ env.TS }}.sarif

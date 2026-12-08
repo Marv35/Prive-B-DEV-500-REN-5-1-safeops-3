@@ -1,8 +1,8 @@
 name: Trivy scan
 
-# Scans de suivi (REPORTING ONLY) : ne bloquent JAMAIS le pipeline.
-# VAmPI est volontairement vulnerable : on mesure l'avancement des corrections.
-# Le blocage (gates) viendra avec sec_ci.yml / sec_cd.yml.
+# Scans + gate : les scans eux-memes ne bloquent pas (--exit-code 0), puis une
+# derniere etape « Gate » echoue s'il reste une CVE CRITICAL/HIGH corrigeable
+# (issue #14). Les rapports sont toujours publies avant l'echec.
 # Rapports ecrits dans reports/trivy/ (sur le runner), publies en artefacts.
 #
 # Declenchement : ce workflow est appele par sec_ci.yml (job « sca »), qui
@@ -106,6 +106,23 @@ jobs:
           sarif_file: reports/trivy/trivy-repo-${{ env.TS }}.sarif
           category: trivy-repo
 
+      # Gate (issue #14) : echoue s'il reste une vulnerabilite CRITICAL ou HIGH
+      # pour laquelle un correctif existe (FixedVersion renseignee).
+      # Place en dernier : les rapports et le SARIF sont publies avant l'echec.
+      # Les exceptions justifiees passent par .trivyignore (lu par trivy au scan).
+      - name: Gate - CRITICAL/HIGH corrigeables
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          F="reports/trivy/trivy-repo-${TS}.json"
+          N=$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity=="CRITICAL" or .Severity=="HIGH") and (.FixedVersion // "") != "")] | length' "$F")
+          if [ "$N" -gt 0 ]; then
+            jq -r '.Results[]?.Vulnerabilities[]? | select((.Severity=="CRITICAL" or .Severity=="HIGH") and (.FixedVersion // "") != "") | "::error title=Trivy repo::\(.Severity) \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion)"' "$F"
+            echo "**Gate Trivy (repo) : ECHEC, $N vulnerabilite(s) CRITICAL/HIGH corrigeable(s).**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "**Gate Trivy (repo) : OK, aucune CRITICAL/HIGH corrigeable.**" >> "$GITHUB_STEP_SUMMARY"
+
   trivy-image:
     name: Trivy - scan de l'image Docker (si Dockerfile present)
     runs-on: ${{ github.repository == 'EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3' && 'self-hosted' || 'ubuntu-latest' }}
@@ -198,3 +215,20 @@ jobs:
         with:
           sarif_file: reports/trivy/trivy-image-${{ env.TS }}.sarif
           category: trivy-image
+
+      # Gate (issue #14) : echoue s'il reste une vulnerabilite CRITICAL ou HIGH
+      # pour laquelle un correctif existe (FixedVersion renseignee).
+      # Place en dernier : les rapports et le SARIF sont publies avant l'echec.
+      # Les exceptions justifiees passent par .trivyignore (lu par trivy au scan).
+      - name: Gate - CRITICAL/HIGH corrigeables
+        if: ${{ !cancelled() && steps.check.outputs.exists == 'true' }}
+        run: |
+          set -euo pipefail
+          F="reports/trivy/trivy-image-${TS}.json"
+          N=$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity=="CRITICAL" or .Severity=="HIGH") and (.FixedVersion // "") != "")] | length' "$F")
+          if [ "$N" -gt 0 ]; then
+            jq -r '.Results[]?.Vulnerabilities[]? | select((.Severity=="CRITICAL" or .Severity=="HIGH") and (.FixedVersion // "") != "") | "::error title=Trivy image::\(.Severity) \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion)"' "$F"
+            echo "**Gate Trivy (image) : ECHEC, $N vulnerabilite(s) CRITICAL/HIGH corrigeable(s).**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "**Gate Trivy (image) : OK, aucune CRITICAL/HIGH corrigeable.**" >> "$GITHUB_STEP_SUMMARY"

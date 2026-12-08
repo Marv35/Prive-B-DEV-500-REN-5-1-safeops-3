@@ -1,0 +1,8 @@
+# Faux positifs Gitleaks acceptés (lus par le hook pre-commit et par la CI sec_ci.yml).
+# Chaque entrée doit être justifiée et validée en pull request.
+# Format : <commit>:<fichier>:<règle>:<ligne> (empreinte affichée par Gitleaks).
+
+# JWT d'exemple dans la documentation OpenAPI d'origine de VAmPI (champ `example:`).
+# Utilisateur fictif « John.Doe », jeton expiré le 2022-12-04 (durée de vie 60 s) :
+# Ce n'est donc pas un vrai secret : il ne donne accès à rien.
+cb3b8221663fd20f34c131d0b478e95accccd88a:openapi_specs/openapi3.yml:jwt:193

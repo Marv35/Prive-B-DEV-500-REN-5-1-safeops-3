@@ -1,0 +1,81 @@
+# Règles Semgrep complémentaires (issue #13).
+#
+# Les jeux de règles publics (p/default, p/python) ne détectent pas les
+# principales failles de VAmPI, car le code passe par Connexion (et non
+# flask.Flask) et construit ses requêtes SQL dans une variable intermédiaire.
+# Ces règles restent génériques : elles décrivent un motif dangereux,
+# pas un fichier précis.
+
+rules:
+  - id: sqlalchemy-text-with-formatted-string
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Requête SQL construite par formatage de chaîne puis passée à text() :
+      risque d'injection SQL. Utiliser des paramètres liés
+      (text("... WHERE x = :x").bindparams(x=...)) ou l'ORM.
+    metadata:
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      owasp: "A03:2021 - Injection"
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: text(f"...")
+          - pattern: text("..." % $X)
+          - pattern: text("...".format(...))
+          - pattern: text("..." + $X)
+          - pattern: |
+              $Q = f"..."
+              ...
+              text($Q)
+          - pattern: |
+              $Q = "..." % $X
+              ...
+              text($Q)
+          - pattern: |
+              $Q = "...".format(...)
+              ...
+              text($Q)
+          - pattern: |
+              $Q = "..." + $X
+              ...
+              text($Q)
+
+  - id: web-app-run-debug-enabled
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Application lancée avec debug=True : le débogueur Werkzeug expose une
+      console Python interactive et les traces complètes lors des erreurs.
+    metadata:
+      cwe: "CWE-489: Active Debug Code"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+    pattern: $APP.run(..., debug=True, ...)
+
+  - id: web-app-run-all-interfaces
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Serveur lié à 0.0.0.0 : il écoute sur toutes les interfaces réseau.
+    metadata:
+      cwe: "CWE-1327: Binding to an Unrestricted IP Address"
+      category: security
+    pattern: $APP.run(..., host="0.0.0.0", ...)
+
+  - id: plaintext-password-comparison
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Mot de passe comparé en clair avec la valeur stockée : les mots de passe
+      sont conservés sans hachage. Utiliser un hachage adapté (bcrypt, argon2)
+      et une comparaison en temps constant.
+    metadata:
+      cwe: "CWE-256: Plaintext Storage of a Password"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+    pattern-either:
+      - pattern: $X == $USER.password
+      - pattern: $USER.password == $X
+      - pattern: $X != $USER.password
+      - pattern: $USER.password != $X

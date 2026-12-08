@@ -122,12 +122,3 @@ cosign verify-attestation "$IMAGE_REF" \
   --certificate-identity-regexp="^https://github.com/EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3/" \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
 ```
-
----
-
-## 5. Limites et points d'attention
-
-- **Image poussée avant le scan Trivy :** dans la séquence actuelle, `docker/build-push-action` pousse l'image sur GHCR (`push: true`) avant que `trivy image` ne l'analyse. Si le scan Trivy échoue, l'image n'est ni signée ni attestée (donc rejetée par toute politique exigeant une signature Cosign), mais le manifeste non signé reste présent sur GHCR tant qu'il n'est pas nettoyé.
-- **Dépendance aux services externes Sigstore (Fulcio / Rekor) :** la signature *keyless* nécessite un accès réseau sortant depuis le runner `self-hosted` vers les instances publiques Sigstore et enregistre les métadonnées du certificat dans le journal de transparence public Rekor.
-- **Version de Trivy non figée explicitement dans `sec_cd.yml` :** contrairement à `trivy_scan.yml` qui fixe `version: v0.77.0` dans `aquasecurity/setup-trivy`, `sec_cd.yml` utilise la version par défaut résolue par `setup-trivy`.
-- **Absence de déploiement en environnement cible :** conformément au cahier des charges SafeOps, le pipeline s'arrête à la publication vérifiée, signée et attestée sur GHCR (aucun déploiement automatique sur serveur ou cluster n'est effectué).

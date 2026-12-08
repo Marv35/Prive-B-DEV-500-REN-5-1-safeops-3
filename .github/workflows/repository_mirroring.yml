@@ -1,0 +1,26 @@
+name: Repository mirroring
+
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: Mirror to personal repository
+    # Évite que le workflow tourne aussi sur le dépôt perso (où le secret n'existe pas)
+    if: github.repository == 'EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+
+      - name: Push to personal repository
+        uses: pixta-dev/repository-mirroring-action@674e65a7d483ca28dafaacba0d07351bdcc8bd75
+        with:
+          target_repo_url: git@github.com:Marv35/Prive-B-DEV-500-REN-5-1-safeops-3.git
+          ssh_private_key: ${{ secrets.GIT_SSH_PRIVATE_KEY }}

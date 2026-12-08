@@ -141,7 +141,7 @@ Hooks de [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) `v6.
 
 - **L'activation n'est pas automatique.** Les hooks ne s'exécutent que si chaque collaborateur a lancé `pre-commit install` dans son clone. Rien ne le vérifie.
 - **Ils sont contournables.** `git commit --no-verify` ignore tous les hooks. Le [CONTRIBUTING.md](../CONTRIBUTING.md) l'interdit sans justification, mais rien ne l'empêche techniquement.
-- **Il n'y a pas de contrôle côté serveur.** Aucune étape de CI ne relance ces contrôles sur les pull requests. Un commit qui a échappé aux hooks locaux arrive donc tel quel sur GitHub.
+- **Le contrôle côté serveur est partiel.** La CI de sécurité (section 3) relance la détection de secrets (Gitleaks) sur tout l'historique à chaque pull request. Les autres hooks (YAML/JSON, conflits de fusion, `no-commit-to-branch`) ne sont pas rejoués côté serveur.
 - **Les dépendances externes ne sont pas contrôlées.** Les hooks sont téléchargés depuis GitHub à la version épinglée par un tag (`rev`). Un tag peut être déplacé par le mainteneur du dépôt distant ; seul un épinglage par hash de commit l'empêcherait.
 
 ---
@@ -205,3 +205,42 @@ Les dépendances à surveiller en priorité, relevées dans le [rapport Trivy](.
 
 - **Le registre est tenu à la main.** Rien ne vérifie qu'une PR refusée y a été inscrite.
 - **Une dette documentée reste une vulnérabilité.** L'inscription justifie le blocage mais ne corrige rien.
+
+---
+
+## 3. CI de sécurité (GitHub Actions)
+
+Le workflow [sec_ci.yml](../.github/workflows/sec_ci.yml) analyse automatiquement chaque pull request vers `main` et chaque push sur `main`, sur les runners auto-hébergés d'Epitech. Documentation détaillée : [docs/automation/sec_ci.md](automation/sec_ci.md).
+
+### 3.1 Détection de secrets, SAST et SCA
+
+#### Objectif
+
+Contrôler côté serveur, indépendamment des postes des collaborateurs :
+
+- qu'aucun secret n'est présent dans l'historique Git ;
+- les failles du code source (injection SQL, mode debug, mots de passe en clair...) ;
+- les dépendances vulnérables, les erreurs de configuration et l'image Docker.
+
+#### Méthode et outil
+
+- **Configuration** : [sec_ci.yml](../.github/workflows/sec_ci.yml), qui appelle [trivy_scan.yml](../.github/workflows/trivy_scan.yml) (voir [automatisation_securite.md](security/automatisation_securite.md))
+- **Déclenchement** : pull request vers `main`, push sur `main`, lancement manuel
+
+| Analyse | Outil | Périmètre | Politique |
+| :--- | :--- | :--- | :--- |
+| Secrets | Gitleaks `8.30.1` | Tout l'historique Git | **Bloquant** |
+| SAST | Semgrep `1.188.0` (`p/default`, `p/python`, [.semgrep/vampi-rules.yml](../.semgrep/vampi-rules.yml)) | Code source | Signalé, non bloquant |
+| SCA | Trivy `0.77.0` | Dépôt (`vuln`, `secret`, `misconfig`) et image Docker | Signalé, non bloquant |
+
+- **Résultats** : tableau des vulnérabilités par sévérité dans le résumé de chaque exécution ; rapports JSON, SARIF et texte en artifacts (7 jours).
+- **Sécurité du workflow** : aucune permission par défaut (`contents: read` par job), actions épinglées par SHA complet, Gitleaks vérifié par SHA-256, Trivy à version fixe, aucun secret utilisé, `persist-credentials: false`.
+- **Faux positifs** : [.gitleaksignore](../.gitleaksignore), [.trivyignore](../.trivyignore), commentaire `# nosemgrep`, toujours avec une justification validée en PR.
+
+#### Limites
+
+- **Seuls les secrets bloquent.** Les failles de VAmPI sont volontaires : elles sont mesurées, pas bloquées. Le durcissement des seuils (CRITICAL bloquant) viendra après leur correction.
+- **Runners auto-hébergés non maîtrisés.** Leur configuration et leur isolation ne sont pas contrôlées par l'équipe ; prérequis supposés : Linux x86_64, `curl`, `sha256sum`, Docker, `jq`, accès réseau.
+- **Analyse statique uniquement.** La BOLA, le mass assignment ou l'absence de limitation de débit dépendent de la logique métier et ne sont pas détectés.
+- **Résultats variables.** Les règles Semgrep et la base de Trivy sont téléchargées à chaque exécution : les résultats peuvent évoluer sans modification du code.
+- **Couverture SCA du dépôt partielle.** `requirements.txt` ne liste que les dépendances directes ; les dépendances transitives ne sont vues que par le scan de l'image Docker.

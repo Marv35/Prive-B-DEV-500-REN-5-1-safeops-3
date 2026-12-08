@@ -19,7 +19,9 @@ Ce document décrit le workflow de sécurité exécuté par GitHub Actions sur l
  │ secret-scan        │  │ sast            │  │ sca             │   (en parallèle)
  │ Gitleaks           │  │ Semgrep         │  │ trivy_scan.yml  │
  │ BLOQUANT           │  │ non bloquant    │  │ dépôt + image   │
- │                    │  │                 │  │ non bloquant    │
+ │                    │  │                 │  │ BLOQUANT si     │
+ │                    │  │                 │  │ CRIT/HIGH       │
+ │                    │  │                 │  │ corrigeable     │
  └─────────┬──────────┘  └────────┬────────┘  └────────┬────────┘
            └──────────────────────┼────────────────────┘
                                   ▼
@@ -37,20 +39,30 @@ Ce document décrit le workflow de sécurité exécuté par GitHub Actions sur l
 | :--- | :--- | :--- | :--- | :--- |
 | `secret-scan` | Détecter un secret (clé, token, mot de passe) commité | Gitleaks `8.30.1` (même version que le hook pre-commit) | **Tout l'historique Git** (`fetch-depth: 0`) | **Bloquant** : un secret fait échouer la CI |
 | `sast` | Détecter des failles dans le code source | Semgrep `1.188.0`, règles `p/default`, `p/python` et [.semgrep/](../../.semgrep/vampi-rules.yml) | Code Python, YAML, workflows | Non bloquant |
-| `sca` | Détecter des dépendances vulnérables, des secrets dans les fichiers et des erreurs de configuration | Trivy `0.77.0` via le workflow réutilisable [trivy_scan.yml](../../.github/workflows/trivy_scan.yml) (issue #9) | **Dépôt** (`vuln`, `secret`, `misconfig`) et **image Docker** construite localement (`vuln`, `secret`) | Non bloquant |
+| `sca` | Détecter des dépendances vulnérables, des secrets dans les fichiers et des erreurs de configuration | Trivy `0.77.0` via le workflow réutilisable [trivy_scan.yml](../../.github/workflows/trivy_scan.yml) (issue #9) | **Dépôt** (`vuln`, `secret`, `misconfig`) et **image Docker** construite localement (`vuln`, `secret`) | **Bloquant** sur les vulnérabilités CRITICAL et HIGH ayant un correctif (issue #14) ; le reste est signalé |
 | `metrics` | Agréger les résultats par sévérité | [security_metrics.py](../../.github/scripts/security_metrics.py) | Rapports des 3 jobs | Toujours exécuté, même si un scan échoue |
 
 ### Pourquoi réutiliser `trivy_scan.yml`
 
 L'issue #9 avait déjà produit un workflow Trivy complet (dépôt et image Docker, tableau de sévérités, envoi SARIF vers le dépôt miroir, `.trivyignore`). Plutôt que de maintenir une seconde analyse Trivy dans `sec_ci.yml`, le job `sca` **appelle** ce workflow (*reusable workflow*, déclencheur `workflow_call`). Pour éviter que Trivy tourne deux fois par PR, `trivy_scan.yml` n'a plus ses propres déclencheurs `push` / `pull_request` ; il reste lançable seul à la main (`workflow_dispatch`).
 
-### Pourquoi seuls les secrets sont bloquants
+### Politique de blocage
 
-VAmPI est **volontairement vulnérable** : bloquer sur les failles de code ou de dépendances rendrait la CI rouge en permanence, et elle ne servirait plus de signal. Ces failles sont donc **signalées** (rapports et métriques), sans bloquer.
+| Analyse | Bloque ? | Pourquoi |
+| :--- | :--- | :--- |
+| **Secrets** (Gitleaks) | Oui, dès le premier résultat | Un secret commité n'est pas une faille de VAmPI mais une **erreur de l'équipe**, irréversible une fois poussée |
+| **Dépendances et image** (Trivy) | Oui, si une vulnérabilité **CRITICAL ou HIGH** a une **version corrigée** disponible (issue #14) | Une mise à jour suffit à la corriger : la laisser passer n'a pas de justification. Les CVE sans correctif, ou acceptées comme dette de sécurité dans `.trivyignore`, ne bloquent pas |
+| **Code source** (Semgrep) | Non | VAmPI est **volontairement vulnérable** : bloquer sur ses failles de code rendrait la CI rouge en permanence. Elles sont signalées en attendant leur correction, puis la politique pourra être durcie (`--error`) |
 
-Un secret commité, en revanche, n'est pas une faille de VAmPI mais une **erreur de l'équipe**, irréversible une fois poussée : il doit bloquer la fusion.
+#### Fonctionnement de la gate Trivy
 
-Quand les failles applicatives auront été corrigées, la politique pourra être durcie : `--exit-code 1 --severity CRITICAL` pour Trivy, `--error` pour Semgrep.
+Les scans de `trivy_scan.yml` gardent `--exit-code 0` : ils produisent toujours leurs rapports. Une **dernière étape** de chaque job, *« Gate - CRITICAL/HIGH corrigeables »*, relit le rapport JSON avec `jq` et fait échouer le job s'il reste au moins une vulnérabilité CRITICAL ou HIGH dont le champ `FixedVersion` est renseigné.
+
+- Placée en dernier, elle laisse les artifacts et l'envoi SARIF se faire **avant** l'échec : le détail est toujours disponible.
+- Chaque CVE en cause apparaît en **annotation rouge** dans la PR (`::error`), avec la version qui la corrige, et le résumé de l'exécution indique *OK* ou *ECHEC*.
+- Les exceptions de [.trivyignore](../../.trivyignore) sont appliquées par Trivy au moment du scan : une CVE ignorée n'est plus dans le rapport et ne bloque pas.
+
+Le choix de lire le JSON plutôt que de passer `--exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed` au scan permet de garder un seul scan complet (toutes sévérités dans les rapports et les métriques) tout en bloquant uniquement sur le seuil.
 
 ### Règles Semgrep personnalisées
 
@@ -206,6 +218,7 @@ Les résultats apparaissent à trois endroits sur GitHub :
 | ❌ *« Runner Linux x86_64 requis »* | Architecture du runner différente |
 | ❌ à l'installation de Gitleaks ou Trivy | `curl`, `tar` ou `sha256sum` absent, ou téléchargement bloqué par le réseau |
 | ❌ au *« Build de l'image »* ou au tableau Trivy (`trivy_scan.yml`) | Docker ou `jq` absent du runner |
+| ❌ à *« Gate - CRITICAL/HIGH corrigeables »* | **Comportement voulu** : une vulnérabilité CRITICAL ou HIGH corrigeable est présente. Les annotations indiquent la CVE et la version à installer ; mettre à jour la dépendance, ou documenter une dette de sécurité (voir section 5) |
 | ❌ à *« Installer Python »* | `setup-python` non compatible avec le système du runner |
 | Aucun check n'apparaît | GitHub Actions désactivé, ou en attente d'approbation (*Approve and run* dans l'onglet *Actions*) |
 
@@ -233,7 +246,7 @@ Le job `metrics` affiche un tableau dans le **résumé de l'exécution** (page p
 - **Semgrep** : ERROR → HIGH, WARNING → MEDIUM, INFO → LOW (les règles récentes, déjà exprimées en CRITICAL / HIGH / MEDIUM / LOW, sont conservées) ;
 - **Gitleaks** : tout secret → CRITICAL.
 
-Résultat obtenu en simulation locale sur l'état actuel de `main` :
+Résultat obtenu en simulation locale à la mise en service (issue #13), avant les corrections :
 
 | Analyse | CRITICAL | HIGH | MEDIUM | LOW | Total |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -243,6 +256,15 @@ Résultat obtenu en simulation locale sur l'état actuel de `main` :
 | SCA — dépendances (Trivy) | 1 | 6 | 6 | 2 | 15 |
 | Configuration — Dockerfile (Trivy) | 0 | 0 | 0 | 0 | 0 |
 | Image Docker (Trivy) | 1 | 7 | 14 | 2 | 24 |
+
+Après l'issue #14 (PyJWT `2.15.1`, Flask `2.2.5`, dette DETTE-001 acceptée dans `.trivyignore`) :
+
+| Analyse | CRITICAL | HIGH | MEDIUM | LOW | Total |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| SCA — dépendances (Trivy) | 0 | 0 | 0 | 1 | 1 |
+| Image Docker (Trivy) | 0 | 0 | 7 | 1 | 8 |
+
+Les vulnérabilités restantes (Werkzeug et Flask) sont bloquées par `connexion==2.14.2` et inscrites au registre des dettes de [SECURITY.md](../SECURITY.md) (section 2.3). Les autres lignes sont inchangées.
 
 Le secret relevé par Trivy est le même JWT d'exemple que celui ignoré par Gitleaks (voir section 5). Trivy le classe en MEDIUM et ne bloque pas.
 
@@ -255,6 +277,8 @@ Le secret relevé par Trivy est le même JWT d'exemple que celui ignoré par Git
 | Gitleaks | [.gitleaksignore](../../.gitleaksignore) | Une empreinte par ligne, **avec un commentaire justificatif**, validée en PR. Fichier lu aussi par le hook pre-commit |
 | Semgrep | Commentaire `# nosemgrep: <règle>` sur la ligne concernée | Justification obligatoire dans la PR |
 | Trivy | [.trivyignore](../../.trivyignore) (issue #9) | Un identifiant par ligne, avec justification, auteur, date, PR et date d'expiration (`exp:`) |
+
+Le même fichier `.trivyignore` sert aussi aux **dettes de sécurité** (issue #14) : une vraie vulnérabilité, impossible à corriger sans casser l'application, acceptée temporairement. Ce n'est pas un faux positif : chaque dette a une entrée dans le registre de [SECURITY.md](../SECURITY.md) (section 2.3) et une date d'expiration, après laquelle la gate bloque de nouveau. Dette actuelle : **CVE-2024-34069** (Werkzeug, DETTE-001), jusqu'au 2027-03-08.
 
 ### Exception actuelle : le JWT d'exemple d'`openapi3.yml`
 
@@ -335,5 +359,7 @@ git log -S "n17N4AxTbL4" --oneline     # quel commit a ajouté ce texte ?
 - **Trivy non vérifié par hash.** Trivy est installé par `setup-trivy` à une version fixe, mais sans vérification SHA-256 explicite dans le workflow, contrairement à Gitleaks.
 - **Dépendance au réseau.** Les règles Semgrep `p/default` et `p/python` et la base de Trivy sont téléchargées à chaque exécution : leur contenu évolue, donc les résultats peuvent varier d'une exécution à l'autre sans modification du code.
 - **Semgrep non vérifié par hash.** Semgrep est installé via `pip` à une version épinglée, mais sans vérification des empreintes de ses dépendances (`--require-hashes`).
+- **Gate Trivy limitée aux vulnérabilités corrigeables.** Une CVE CRITICAL ou HIGH sans version corrigée publiée ne bloque pas : elle reste visible dans les rapports et doit être suivie manuellement.
+- **Exceptions temporaires.** Une entrée de `.trivyignore` désactive le blocage pour cette CVE. La date `exp:` limite le risque d'oubli, mais rien ne vérifie automatiquement que chaque exception a bien son entrée dans le registre des dettes.
 - **Analyse statique uniquement.** Le SAST ne détecte ni la BOLA, ni le mass assignment, ni l'absence de limitation de débit : ces failles dépendent de la logique métier et demandent des tests dynamiques (DAST).
 - **Ancien workflow.** [docker-image.yml](../../.github/workflows/docker-image.yml), hérité du projet d'origine, utilise des actions non épinglées et pousse sur Docker Hub depuis une branche `master` inexistante. Il devrait être supprimé.

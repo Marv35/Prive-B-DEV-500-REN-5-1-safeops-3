@@ -6,9 +6,9 @@ Ce document décrit le workflow Trivy en place, pourquoi il est construit ainsi,
 
 ## 1. Objectif
 
-VAmPI est **volontairement vulnérable** : un scan trouvera toujours des findings. Les scans Trivy servent donc à **mesurer l'avancement des corrections**, pas à bloquer. Ils tournent sur GitHub, sans clone ni installation locale.
+VAmPI est **volontairement vulnérable** : un scan trouvera toujours des findings. Les scans Trivy servent à **mesurer l'avancement des corrections** et à **bloquer les vulnérabilités graves qu'une mise à jour suffit à corriger**. Ils tournent sur GitHub, sans clone ni installation locale.
 
-> Mode actuel : **reporting only**. Le blocage (gates) viendra avec `sec_ci.yml` / `sec_cd.yml` et la stratégie de seuils de `SECURITY.md`.
+> Mode actuel (issue #14) : **bloquant sur les CRITICAL et HIGH corrigeables**. Les scans produisent toujours leurs rapports complets ; une dernière étape « Gate » fait échouer le job s'il reste une vulnérabilité CRITICAL ou HIGH ayant une version corrigée (voir 3.3). Le reste est signalé sans bloquer.
 >
 > **Intégration à `sec_ci.yml` (issue #13) :** ce workflow est désormais **appelé** par le job `sca` de `sec_ci.yml` (*reusable workflow*). Il fournit l'analyse Trivy de la CI de sécurité, à côté de Gitleaks et de Semgrep, et ses rapports alimentent le tableau de métriques commun. Voir [docs/automation/sec_ci.md](../automation/sec_ci.md).
 
@@ -17,7 +17,7 @@ VAmPI est **volontairement vulnérable** : un scan trouvera toujours des finding
 | Fichier | Rôle |
 |---|---|
 | `.github/workflows/trivy_scan.yml` | Scans Trivy automatiques (dépôt + image) |
-| `.trivyignore` | Gestion ciblée des faux positifs (vide au départ) |
+| `.trivyignore` | Gestion ciblée des faux positifs et des dettes de sécurité acceptées (voir section 4) |
 | `docs/security/automatisation_securite.md` | Ce document |
 
 La mise à jour automatique des dépendances (Dependabot) est documentée séparément dans `docs/DEPENDABOT.md`.
@@ -57,6 +57,7 @@ Le `Dockerfile` existe (issue #10) : `trivy-image` construit l'image **localemen
 5. **Job Summary** : tableau du nombre de findings par sévérité, calculé avec `jq`.
 6. **Artefact** : les trois fichiers horodatés, conservés **7 jours** (maximum autorisé par le dépôt).
 7. **Upload SARIF** : exécuté uniquement sur le dépôt miroir personnel (voir 3.5).
+8. **Gate - CRITICAL/HIGH corrigeables** (issue #14) : relit le rapport JSON avec `jq` et **fait échouer le job** s'il reste une vulnérabilité CRITICAL ou HIGH dont la version corrigée (`FixedVersion`) est connue. Chaque CVE en cause est affichée en annotation dans la PR. Placée en dernier, cette étape laisse les rapports et le SARIF se publier avant l'échec. Les CVE listées dans `.trivyignore` ne sont plus dans le rapport et ne bloquent pas.
 
 ### 3.4 Rapports produits
 
@@ -92,7 +93,7 @@ Cette différence d'environnement est documentée dans `SECURITY.md` : le Job Su
 
 ## 4. Faux positifs : `.trivyignore`
 
-Le fichier est livré **sans entrée active**. Règles :
+Le fichier contient une entrée active : **CVE-2024-34069** (Werkzeug), une **dette de sécurité** acceptée jusqu'au 2027-03-08 (issue #14, registre dans `SECURITY.md`, section 2.3). Ce n'est pas un faux positif : la vulnérabilité est réelle, mais sa correction exige la migration vers Connexion 3. Règles :
 
 - une entrée par ligne (CVE ou identifiant de misconfiguration) ;
 - toujours un commentaire au-dessus : raison, risque, auteur, date, PR de validation ;
@@ -110,7 +111,7 @@ Le fichier est livré **sans entrée active**. Règles :
 
 - **`docker-image.yml` (VAmPI d'origine) : ne doit pas être dans `.github/workflows/`.** Il se déclenche sur `master`, publie sur Docker Hub avec des secrets `DOCKERHUB_*` et n'épingle aucune action. Le sujet précise que tout ce qui est dans `.github/workflows/` est évalué comme production de l'équipe.
 - **`Dockerfile` (issue #10)** : image Alpine épinglée par digest, multi-stage, utilisateur non-root. C'est lui que construit le job `trivy-image`. Les CVE restantes viennent des dépendances de `requirements.txt` (Flask, PyJWT, Werkzeug), pas du système.
-- **`docker-compose.yaml`** : le sujet nomme le livrable `docker-compose.yml` (Compose accepte les deux, mais autant suivre le sujet). Les ports sont publiés sur toutes les interfaces ; avec le mode debug de Flask actif, lier les ports à `127.0.0.1` (`"127.0.0.1:5002:5000"`) évite d'exposer l'application au réseau local.
+- **`docker-compose.yaml`** : le sujet nomme le livrable `docker-compose.yml` (Compose accepte les deux, mais autant suivre le sujet). Les ports sont désormais publiés uniquement sur `127.0.0.1`, et l'image lance Gunicorn au lieu du serveur de debug Flask (voir [dockerfile_securise.md](../collaboration/dockerfile_securise.md), section 5).
 
 ## 7. Glossaire
 
@@ -142,9 +143,9 @@ Le fichier est livré **sans entrée active**. Règles :
 
 ## 8. Limites et suite
 
-- Ce workflow **ne protège rien** : il mesure.
+- Ce workflow **ne corrige rien** : il mesure et bloque la fusion d'une vulnérabilité CRITICAL ou HIGH corrigeable. Les CVE sans correctif et les dettes inscrites dans `.trivyignore` passent.
 - **Artefacts éphémères** : 7 jours seulement ; les rapports importants doivent être archivés dans `reports/trivy/`.
 - **Onglet Security conditionnel** : actif uniquement sur le dépôt miroir personnel (ignoré sur le dépôt Epitech faute de Code Security, voir 3.5).
 - Trivy ne remplace ni un SAST (Semgrep) ni un scan de secrets dédié (Gitleaks).
 - **Runners Epitech** : `trivy-image` a besoin de Docker et le Job Summary de `jq` sur le runner auto-hébergé.
-- Suite : `sec_ci.yml` est en place (secrets bloquants, SAST et SCA en reporting) ; prochaines étapes : stratégie de seuils pour le SAST et la SCA, puis `sec_cd.yml`.
+- Suite : `sec_ci.yml` est en place (secrets bloquants, SCA bloquante sur les CRITICAL/HIGH corrigeables, SAST en reporting) ; prochaines étapes : seuil bloquant pour le SAST, puis `sec_cd.yml`.

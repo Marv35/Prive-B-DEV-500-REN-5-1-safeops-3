@@ -47,6 +47,7 @@ Ce document décrit les modifications apportées au [Dockerfile](../../Dockerfil
 ### 2.4 `.dockerignore` en liste blanche
 
 Tout est exclu (`*`), puis seuls les fichiers nécessaires sont réautorisés :
+
 - `app.py`, `config.py` ;
 - `api_views/`, `models/` ;
 - `database/__init__.py` ;
@@ -77,7 +78,45 @@ Toutes les sorties sont dans le [rapport](../../reports/docker/dockerfile_securi
 ## 4. Limites et points restants
 
 - **Dépendances applicatives vulnérables** : Trivy relève encore 23 CVE dans `PyJWT 2.6.0`, `Werkzeug 2.2.3` et `Flask 2.2.2`. Elles viennent de `requirements.txt` et de VAmPI lui-même ; leur correction passe par une mise à jour des dépendances, hors du périmètre du Dockerfile.
-- **Mode debug Flask toujours actif** : `debug=True` est écrit en dur dans `app.py` ; le débogueur Werkzeug reste donc actif dans les deux conteneurs. Le Dockerfile ne peut pas le désactiver sans modifier le code.
-- **Serveur de développement** : l'application tourne avec le serveur intégré de Flask, et non avec un serveur WSGI de production (Gunicorn, par exemple).
+- ~~**Mode debug Flask actif et serveur de développement**~~ : corrigé, voir la section 5.
+- **`debug=True` reste écrit dans `app.py`** : lancer l'application hors Docker avec `python app.py` réactive le débogueur Werkzeug. À réserver au développement local.
 - **Reproductibilité partielle** : `apk upgrade` et les dépendances non épinglées (`swagger-ui-bundle`) installent la dernière version du jour. Deux builds à des dates différentes peuvent donc différer. Il faut reconstruire régulièrement l'image et mettre à jour le digest de base.
 - **Durcissement à l'exécution** : `read_only`, `cap_drop: [ALL]` et `security_opt: no-new-privileges` se configurent dans `docker-compose.yaml`. L'image est compatible avec ces options (seul `database/` doit rester accessible en écriture, via un volume ou un `tmpfs`).
+
+---
+
+## 5. Correctif : débogueur Werkzeug et exposition des ports
+
+### 5.1 Constat
+
+- **Débogueur Werkzeug exposé.** L'image lançait `python app.py`, qui démarre Flask avec `debug=True`. Toute erreur 500 (par exemple `GET /books/v1` avant `/createdb`) renvoyait la page du débogueur Werkzeug : trace complète, requête SQL, code source, et une **console Python interactive** (`EVALEX = true`) protégée uniquement par un PIN affiché dans les logs du conteneur. C'était vrai aussi sur `vampi-secure`, car l'interrupteur `vulnerable=0` ne couvre pas ce point.
+- **Ports publiés sur toutes les interfaces.** `5001:5000` et `5002:5000` exposaient les deux API sur `0.0.0.0`, donc à tout le réseau local de la machine hôte, y compris l'instance volontairement vulnérable.
+
+### 5.2 Correction
+
+| Fichier | Modification |
+| :--- | :--- |
+| [Dockerfile](../../Dockerfile) | `CMD` lance **Gunicorn** (`config:vuln_app`, 2 workers) au lieu de `python app.py`. Gunicorn n'exécute jamais `app.run(debug=True)`, donc le débogueur n'est jamais activé. `--no-control-socket` désactive le socket d'administration de Gunicorn, inutile ici |
+| [requirements.txt](../../requirements.txt) | Ajout de `gunicorn==27.0.1`, version épinglée |
+| [docker-compose.yaml](../../docker-compose.yaml) | Ports publiés uniquement sur la boucle locale : `127.0.0.1:5001:5000` et `127.0.0.1:5002:5000` |
+
+Le point d'entrée est `config:vuln_app` et non `app:vuln_app` : importer `app.py` en premier provoque une erreur d'import circulaire (`cannot import name 'vuln' from partially initialized module 'app'`).
+
+### 5.3 Vérifications
+
+| Vérification | Résultat |
+| :--- | :--- |
+| `docker compose ps` | Les 2 conteneurs sont `healthy`, ports `127.0.0.1:5001` et `127.0.0.1:5002` |
+| Processus dans le conteneur | `gunicorn ... config:vuln_app`, utilisateur `vampi` |
+| `GET /books/v1` avant `/createdb` | HTTP 500 avec un JSON générique, **sans débogueur ni trace** |
+| `GET /` sur `:5001` et `:5002` | `"vulnerable":0` et `"vulnerable":1` |
+| `/createdb` puis `GET /books/v1` | HTTP 200 sur les deux instances |
+| Accès depuis l'IP réseau de la machine (`<IP>:5002`) | Connexion refusée |
+| `trivy config Dockerfile` | 0 mauvaise configuration |
+| `trivy image` | Aucune vulnérabilité ajoutée par Gunicorn |
+
+### 5.4 Limites
+
+- La trace complète de l'erreur reste écrite dans les **logs** du conteneur (`docker logs`). C'est utile pour le diagnostic, mais quiconque a accès au démon Docker peut la lire.
+- La limitation à `127.0.0.1` empêche l'accès depuis le réseau. Elle ne protège pas contre un autre programme local ou un autre utilisateur de la machine.
+- La base SQLite reste dans la couche en écriture du conteneur : elle est perdue à chaque recréation, et `/createdb` doit être rappelé.

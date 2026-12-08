@@ -65,5 +65,16 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/', timeout=3)"]
 
-ENTRYPOINT ["python"]
-CMD ["app.py"]
+# Serveur WSGI de production (Gunicorn) au lieu de `python app.py` :
+# app.py lance Flask avec debug=True, ce qui expose le débogueur Werkzeug
+# (console Python interactive dans le navigateur à chaque erreur 500).
+# Gunicorn n'exécute jamais app.run(), donc le débogueur n'est jamais activé.
+# - config:vuln_app : point d'entrée importé via config.py (importer app.py en
+#   premier provoque une erreur d'import circulaire avec models/).
+# - --no-control-socket : pas de socket d'administration de Gunicorn, inutile ici.
+CMD ["gunicorn", \
+     "--bind", "0.0.0.0:5000", \
+     "--workers", "2", \
+     "--access-logfile", "-", \
+     "--no-control-socket", \
+     "config:vuln_app"]

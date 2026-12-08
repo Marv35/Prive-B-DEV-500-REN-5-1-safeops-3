@@ -2,8 +2,12 @@
 #
 # - Secret scanning : Gitleaks sur tout l'historique Git      -> BLOQUANT
 # - SAST            : Semgrep (règles publiques + .semgrep/)    -> non bloquant
-# - SCA             : Trivy sur les dépendances (requirements)  -> non bloquant
+# - SCA             : Trivy, via le workflow réutilisable          -> non bloquant
+#                     trivy_scan.yml (issue #9) : dépôt + image Docker
 # - Métriques       : tableau par sévérité dans le résumé du workflow
+#
+# Runner : self-hosted sur le dépôt Epitech (exigence du sujet), ubuntu-latest
+# ailleurs (dépôt miroir de l'issue #30, qui n'a pas de runner self-hosted).
 #
 # Les vulnérabilités de VAmPI sont volontaires : elles sont signalées mais ne
 # bloquent pas la CI. Un secret commité, lui, est une erreur de l'équipe.
@@ -11,7 +15,7 @@
 # Sécurité du workflow :
 # - aucune permission par défaut, `contents: read` accordé job par job ;
 # - actions épinglées par SHA complet (tenues à jour par Dependabot) ;
-# - binaires téléchargés à une version fixe et vérifiés par SHA-256 ;
+# - binaire Gitleaks téléchargé à une version fixe et vérifié par SHA-256 ;
 # - aucun secret utilisé, jeton Git non conservé après le checkout.
 
 name: Security CI
@@ -32,14 +36,12 @@ concurrency:
 env:
   GITLEAKS_VERSION: "8.30.1"
   GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
-  TRIVY_VERSION: "0.77.0"
-  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
   SEMGREP_VERSION: "1.188.0"
 
 jobs:
   secret-scan:
     name: Secret scanning (Gitleaks)
-    runs-on: self-hosted
+    runs-on: ${{ github.repository == 'EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3' && 'self-hosted' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -83,12 +85,12 @@ jobs:
         with:
           name: report-gitleaks
           path: ${{ runner.temp }}/sec-reports/
-          retention-days: 30
+          retention-days: 7   # maximum autorisé par le dépôt
           if-no-files-found: warn
 
   sast:
     name: SAST (Semgrep)
-    runs-on: self-hosted
+    runs-on: ${{ github.repository == 'EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3' && 'self-hosted' || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -133,56 +135,25 @@ jobs:
         with:
           name: report-semgrep
           path: ${{ runner.temp }}/sec-reports/
-          retention-days: 30
+          retention-days: 7   # maximum autorisé par le dépôt
           if-no-files-found: warn
 
   sca:
     name: SCA (Trivy)
-    runs-on: self-hosted
-    timeout-minutes: 15
+    # Réutilise le workflow Trivy de l'issue #9 (scan du dépôt + de l'image Docker),
+    # pour ne pas maintenir deux fois la même analyse.
+    uses: ./.github/workflows/trivy_scan.yml
+    # Un workflow appelé ne peut pas avoir plus de droits que le job qui l'appelle.
+    # actions: read + security-events: write servent uniquement à l'envoi SARIF
+    # vers l'onglet Security du dépôt miroir ; ce step est ignoré sur le dépôt Epitech.
     permissions:
       contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Installer Trivy (somme SHA-256 vérifiée)
-        run: |
-          set -euo pipefail
-          test "$(uname -s)-$(uname -m)" = "Linux-x86_64" || { echo "::error::Runner Linux x86_64 requis"; exit 1; }
-          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$archive" \
-            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
-          echo "${TRIVY_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/bin"
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" trivy
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: Analyser les dépendances
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/sec-reports"
-          # --exit-code 0 : les vulnérabilités sont signalées sans bloquer.
-          trivy fs --quiet --scanners vuln --exit-code 0 \
-            --cache-dir "$RUNNER_TEMP/trivy-cache" \
-            --format json --output "$RUNNER_TEMP/sec-reports/trivy.json" .
-          trivy convert --quiet --format table --output "$RUNNER_TEMP/sec-reports/trivy.txt" "$RUNNER_TEMP/sec-reports/trivy.json"
-          trivy convert --quiet --format sarif --output "$RUNNER_TEMP/sec-reports/trivy.sarif" "$RUNNER_TEMP/sec-reports/trivy.json"
-
-      - name: Publier le rapport
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: report-trivy
-          path: ${{ runner.temp }}/sec-reports/
-          retention-days: 30
-          if-no-files-found: warn
+      actions: read
+      security-events: write
 
   metrics:
     name: Métriques par sévérité
-    runs-on: self-hosted
+    runs-on: ${{ github.repository == 'EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3' && 'self-hosted' || 'ubuntu-latest' }}
     timeout-minutes: 5
     needs: [secret-scan, sast, sca]
     # S'exécute même si le scan de secrets a échoué, pour toujours publier les métriques.
@@ -199,7 +170,8 @@ jobs:
       - name: Récupérer les rapports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: report-*
+          # Tous les rapports du run : report-gitleaks, report-semgrep et ceux de
+          # trivy_scan.yml (trivy-repo-reports-*, trivy-image-reports-*).
           path: ${{ runner.temp }}/sec-reports
           merge-multiple: true
 
@@ -218,4 +190,4 @@ jobs:
           path: |
             ${{ runner.temp }}/sec-reports/metrics.json
             ${{ runner.temp }}/sec-reports/metrics.md
-          retention-days: 90
+          retention-days: 7   # maximum autorisé par le dépôt

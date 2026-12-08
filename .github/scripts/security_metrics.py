@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Agrège les rapports de la CI de sécurité et produit les métriques par sévérité.
 
-Entrée  : un dossier contenant gitleaks.json, semgrep.json et trivy.json
-          (un rapport absent est signalé, sans faire échouer le script).
+Entrée  : un dossier contenant les rapports JSON du run :
+          - gitleaks.json, semgrep.json (jobs de sec_ci.yml) ;
+          - trivy-repo-<horodatage>.json et trivy-image-<horodatage>.json
+            (workflow réutilisable trivy_scan.yml, issue #9).
+          Un rapport absent est signalé, sans faire échouer le script.
 Sorties : metrics.json et metrics.md dans ce même dossier, et le tableau
           Markdown ajouté au résumé du workflow ($GITHUB_STEP_SUMMARY).
 
 Correspondance des sévérités vers une échelle commune :
   - Trivy   : CRITICAL / HIGH / MEDIUM / LOW / UNKNOWN (inchangées)
   - Semgrep : ERROR -> HIGH, WARNING -> MEDIUM, INFO -> LOW
+              (les règles récentes déjà en CRITICAL/HIGH/MEDIUM/LOW sont conservées)
   - Gitleaks: tout secret détecté -> CRITICAL
 """
 
@@ -22,10 +26,12 @@ SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
 SEMGREP_MAP = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
 
 
-def load(path: Path):
-    if not path.is_file():
+def load(reports: Path, pattern: str):
+    """Charge le rapport correspondant au motif (le plus récent s'il y en a plusieurs)."""
+    matches = sorted(reports.glob(pattern))
+    if not matches:
         return None
-    with path.open(encoding="utf-8") as f:
+    with matches[-1].open(encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -44,7 +50,9 @@ def semgrep_metrics(data):
     counts = Counter()
     findings = []
     for result in (data or {}).get("results", []):
-        severity = SEMGREP_MAP.get(result["extra"].get("severity", ""), "UNKNOWN")
+        raw = result["extra"].get("severity", "")
+        # Anciennes règles : ERROR/WARNING/INFO ; règles récentes : déjà CRITICAL/HIGH/...
+        severity = raw if raw in SEVERITIES else SEMGREP_MAP.get(raw, "UNKNOWN")
         counts[severity] += 1
         if severity in ("CRITICAL", "HIGH"):
             rule = result["check_id"].split(".")[-1]
@@ -52,7 +60,7 @@ def semgrep_metrics(data):
     return counts, findings
 
 
-def trivy_metrics(data):
+def trivy_vuln_metrics(data):
     counts = Counter()
     findings = []
     for target in (data or {}).get("Results", []):
@@ -68,12 +76,49 @@ def trivy_metrics(data):
     return counts, findings
 
 
+def trivy_secret_metrics(data):
+    counts = Counter()
+    findings = []
+    for target in (data or {}).get("Results", []):
+        for secret in target.get("Secrets") or []:
+            severity = secret.get("Severity", "UNKNOWN")
+            counts[severity] += 1
+            findings.append(f"`{secret.get('RuleID')}` ({severity}) — "
+                            f"{target.get('Target')}:{secret.get('StartLine')}")
+    return counts, findings
+
+
+def trivy_misconfig_metrics(data):
+    counts = Counter()
+    findings = []
+    for target in (data or {}).get("Results", []):
+        for misconf in target.get("Misconfigurations") or []:
+            if misconf.get("Status") == "PASS":
+                continue
+            severity = misconf.get("Severity", "UNKNOWN")
+            counts[severity] += 1
+            if severity in ("CRITICAL", "HIGH"):
+                findings.append(f"`{misconf.get('ID')}` ({severity}) — "
+                                f"{target.get('Target')} : {misconf.get('Title')}")
+    return counts, findings
+
+
+def trivy_image_metrics(data):
+    counts, findings = trivy_vuln_metrics(data)
+    secret_counts, secret_findings = trivy_secret_metrics(data)
+    counts.update(secret_counts)
+    return counts, findings + secret_findings
+
+
 def main() -> int:
     reports = Path(sys.argv[1] if len(sys.argv) > 1 else "sec-reports")
     tools = [
-        ("Secrets (Gitleaks)", "gitleaks.json", gitleaks_metrics),
-        ("SAST (Semgrep)", "semgrep.json", semgrep_metrics),
-        ("SCA (Trivy)", "trivy.json", trivy_metrics),
+        ("Secrets — historique Git (Gitleaks)", "gitleaks.json", gitleaks_metrics),
+        ("Secrets — fichiers actuels (Trivy)", "trivy-repo-*.json", trivy_secret_metrics),
+        ("SAST — code source (Semgrep)", "semgrep.json", semgrep_metrics),
+        ("SCA — dépendances (Trivy)", "trivy-repo-*.json", trivy_vuln_metrics),
+        ("Configuration — Dockerfile (Trivy)", "trivy-repo-*.json", trivy_misconfig_metrics),
+        ("Image Docker (Trivy)", "trivy-image-*.json", trivy_image_metrics),
     ]
 
     metrics = {}
@@ -87,7 +132,7 @@ def main() -> int:
     details = []
 
     for label, filename, parser in tools:
-        data = load(reports / filename)
+        data = load(reports, filename)
         if data is None:
             metrics[label] = None
             lines.append(f"| {label} | — | — | — | — | — | rapport absent |")

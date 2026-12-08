@@ -9,6 +9,8 @@ Ce document décrit le workflow Trivy en place, pourquoi il est construit ainsi,
 VAmPI est **volontairement vulnérable** : un scan trouvera toujours des findings. Les scans Trivy servent donc à **mesurer l'avancement des corrections**, pas à bloquer. Ils tournent sur GitHub, sans clone ni installation locale.
 
 > Mode actuel : **reporting only**. Le blocage (gates) viendra avec `sec_ci.yml` / `sec_cd.yml` et la stratégie de seuils de `SECURITY.md`.
+>
+> **Intégration à `sec_ci.yml` (issue #13) :** ce workflow est désormais **appelé** par le job `sca` de `sec_ci.yml` (*reusable workflow*). Il fournit l'analyse Trivy de la CI de sécurité, à côté de Gitleaks et de Semgrep, et ses rapports alimentent le tableau de métriques commun. Voir [docs/automation/sec_ci.md](../automation/sec_ci.md).
 
 ## 2. Fichiers
 
@@ -26,9 +28,10 @@ La mise à jour automatique des dépendances (Dependabot) est documentée sépar
 
 | Événement | Pourquoi |
 |---|---|
-| `push` sur `main` | Le sujet impose un déclenchement sur `main` ; mesure après chaque merge |
-| `pull_request` vers `main` | Voir l'effet d'une correction **avant** de merger |
+| `workflow_call` | Appel par `sec_ci.yml` (job `sca`), qui se déclenche sur les `push` sur `main` et les `pull_request` vers `main` |
 | `workflow_dispatch` | Lancement manuel : onglet **Actions** → **Trivy scan** → **Run workflow** |
+
+Les déclencheurs `push` et `pull_request` ont été retirés de ce fichier : `sec_ci.yml` les porte déjà et appelle ce workflow. Les garder aurait lancé Trivy **deux fois** par PR. Les moments d'exécution restent les mêmes : à chaque PR vers `main` et après chaque merge.
 
 Les branches de travail n'ont pas leur propre run : leur résultat apparaît dès qu'une PR est ouverte. Cela évite les runs en double.
 
@@ -48,7 +51,7 @@ Le `Dockerfile` existe (issue #10) : `trivy-image` construit l'image **localemen
 ### 3.3 Étapes de chaque job
 
 1. **Checkout code** : récupère le code (`persist-credentials: false` pour ne pas laisser le token dans la config git).
-2. **Install Trivy** : avec cache de la base de vulnérabilités.
+2. **Install Trivy** : version figée (`v0.77.0`), avec cache de la base de vulnérabilités.
 3. **Scan** : un seul scan en JSON, avec `--exit-code 0`.
 4. **Conversion** : `trivy convert` produit le rapport **table** (`.txt`) et le **SARIF** à partir du JSON. Un seul scan garantit que les trois formats sont cohérents.
 5. **Job Summary** : tableau du nombre de findings par sévérité, calculé avec `jq`.
@@ -81,7 +84,8 @@ Cette différence d'environnement est documentée dans `SECURITY.md` : le Job Su
 |---|---|
 | `permissions: contents: read` global + droits ciblés par job | Moindre privilège : `actions: read` et `security-events: write` sont restreints aux jobs effectuant l'upload SARIF, sans aucun droit d'écriture sur le code (`contents: write` absent) |
 | Actions épinglées par SHA complet | Un tag (`v4`) peut être déplacé vers du code malveillant, un hash de commit non |
-| Runner `ubuntu-latest` | Machine éphémère, détruite après le run |
+| Runner `self-hosted` sur le dépôt Epitech, `ubuntu-latest` sur le dépôt miroir | Le sujet impose les runners auto-hébergés d'Epitech ; le dépôt miroir n'en a pas, il garde donc `ubuntu-latest` (machine éphémère) pour continuer à envoyer les SARIF |
+| Version de Trivy figée (`version: v0.77.0`) | Sans ce paramètre, `setup-trivy` installe la dernière version publiée à chaque run |
 | `timeout-minutes: 10` | Respecte la limite de durée du sujet |
 | Cache de la base Trivy | Évite de retélécharger la base à chaque run |
 | Aucun secret utilisé | Trivy n'en a pas besoin ; le `GITHUB_TOKEN` automatique suffit |
@@ -142,4 +146,5 @@ Le fichier est livré **sans entrée active**. Règles :
 - **Artefacts éphémères** : 7 jours seulement ; les rapports importants doivent être archivés dans `reports/trivy/`.
 - **Onglet Security conditionnel** : actif uniquement sur le dépôt miroir personnel (ignoré sur le dépôt Epitech faute de Code Security, voir 3.5).
 - Trivy ne remplace ni un SAST (Semgrep) ni un scan de secrets dédié (Gitleaks).
-- Suite : `sec_ci.yml` avec les trois gates et la stratégie de seuils, puis `sec_cd.yml`.
+- **Runners Epitech** : `trivy-image` a besoin de Docker et le Job Summary de `jq` sur le runner auto-hébergé.
+- Suite : `sec_ci.yml` est en place (secrets bloquants, SAST et SCA en reporting) ; prochaines étapes : stratégie de seuils pour le SAST et la SCA, puis `sec_cd.yml`.

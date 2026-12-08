@@ -10,14 +10,16 @@ Ce document décrit le workflow de sécurité exécuté par GitHub Actions sur l
 | :--- | :--- |
 | **Fichier** | [.github/workflows/sec_ci.yml](../../.github/workflows/sec_ci.yml) |
 | **Déclencheurs** | Pull request vers `main`, push sur `main`, lancement manuel (`workflow_dispatch`) |
-| **Runner** | `self-hosted` (runners Epitech, Linux x86_64) |
+| **Runner** | `self-hosted` sur le dépôt Epitech (runners Epitech, Linux x86_64) ; `ubuntu-latest` sur le dépôt miroir de l'issue #30, qui n'a pas de runner auto-hébergé |
 | **Durée maximale** | 10 à 15 minutes par job (`timeout-minutes`) |
+| **Workflow réutilisé** | [trivy_scan.yml](../../.github/workflows/trivy_scan.yml) (issue #9), appelé par le job `sca` — voir [automatisation_securite.md](../security/automatisation_securite.md) |
 
 ```text
  ┌────────────────────┐  ┌─────────────────┐  ┌─────────────────┐
  │ secret-scan        │  │ sast            │  │ sca             │   (en parallèle)
- │ Gitleaks           │  │ Semgrep         │  │ Trivy           │
- │ BLOQUANT           │  │ non bloquant    │  │ non bloquant    │
+ │ Gitleaks           │  │ Semgrep         │  │ trivy_scan.yml  │
+ │ BLOQUANT           │  │ non bloquant    │  │ dépôt + image   │
+ │                    │  │                 │  │ non bloquant    │
  └─────────┬──────────┘  └────────┬────────┘  └────────┬────────┘
            └──────────────────────┼────────────────────┘
                                   ▼
@@ -35,8 +37,12 @@ Ce document décrit le workflow de sécurité exécuté par GitHub Actions sur l
 | :--- | :--- | :--- | :--- | :--- |
 | `secret-scan` | Détecter un secret (clé, token, mot de passe) commité | Gitleaks `8.30.1` (même version que le hook pre-commit) | **Tout l'historique Git** (`fetch-depth: 0`) | **Bloquant** : un secret fait échouer la CI |
 | `sast` | Détecter des failles dans le code source | Semgrep `1.188.0`, règles `p/default`, `p/python` et [.semgrep/](../../.semgrep/vampi-rules.yml) | Code Python, YAML, workflows | Non bloquant |
-| `sca` | Détecter des dépendances vulnérables | Trivy `0.77.0` (`trivy fs --scanners vuln`) | `requirements.txt` | Non bloquant |
+| `sca` | Détecter des dépendances vulnérables, des secrets dans les fichiers et des erreurs de configuration | Trivy `0.77.0` via le workflow réutilisable [trivy_scan.yml](../../.github/workflows/trivy_scan.yml) (issue #9) | **Dépôt** (`vuln`, `secret`, `misconfig`) et **image Docker** construite localement (`vuln`, `secret`) | Non bloquant |
 | `metrics` | Agréger les résultats par sévérité | [security_metrics.py](../../.github/scripts/security_metrics.py) | Rapports des 3 jobs | Toujours exécuté, même si un scan échoue |
+
+### Pourquoi réutiliser `trivy_scan.yml`
+
+L'issue #9 avait déjà produit un workflow Trivy complet (dépôt et image Docker, tableau de sévérités, envoi SARIF vers le dépôt miroir, `.trivyignore`). Plutôt que de maintenir une seconde analyse Trivy dans `sec_ci.yml`, le job `sca` **appelle** ce workflow (*reusable workflow*, déclencheur `workflow_call`). Pour éviter que Trivy tourne deux fois par PR, `trivy_scan.yml` n'a plus ses propres déclencheurs `push` / `pull_request` ; il reste lançable seul à la main (`workflow_dispatch`).
 
 ### Pourquoi seuls les secrets sont bloquants
 
@@ -149,10 +155,11 @@ Chaque résultat affiche le fichier, la ligne de code concernée et le message d
 | Mesure | Mise en œuvre | Ce que ça empêche |
 | :--- | :--- | :--- |
 | **Aucune permission par défaut** | `permissions: {}` au niveau du workflow, puis `contents: read` uniquement dans chaque job | Un job compromis ne peut ni pousser du code, ni modifier des issues ou des PR, ni publier de release |
+| **Exception : job `sca`** | `actions: read` et `security-events: write` en plus | Un workflow appelé ne peut pas avoir plus de droits que le job qui l'appelle ; `trivy_scan.yml` en a besoin pour envoyer les SARIF vers l'onglet *Security* du dépôt miroir. Sur le dépôt Epitech, ce step est ignoré : ces droits ne sont pas utilisés |
 | **Jeton non conservé** | `persist-credentials: false` sur chaque `actions/checkout` | Le jeton GitHub n'est pas laissé dans `.git/config`, où un outil ou un script pourrait le lire |
 | **Aucun secret** | Le workflow n'utilise aucun `secrets.*` | Rien à exfiltrer |
 | **Actions épinglées par SHA complet** | `actions/checkout@3d3c42e5...  # v7.0.1`, etc. | Un tag (`v7`) peut être déplacé vers du code malveillant ; un SHA de commit est immuable. Le commentaire `# vX.Y.Z` permet à Dependabot de proposer les mises à jour |
-| **Binaires vérifiés** | Gitleaks et Trivy sont téléchargés à une version fixe et vérifiés par **SHA-256** avant exécution | Un binaire modifié sur le serveur de téléchargement est rejeté |
+| **Outils à version fixe** | Gitleaks téléchargé à une version fixe et vérifié par **SHA-256** ; Trivy installé par `aquasecurity/setup-trivy` (épinglée par SHA) avec `version: v0.77.0` | Un binaire modifié est rejeté (Gitleaks) ; aucune version de Trivy non testée n'est installée automatiquement |
 | **Déclencheur sûr** | `pull_request`, jamais `pull_request_target` | Le code d'une PR ne s'exécute jamais avec des droits élevés |
 | **Secrets masqués dans les rapports** | `gitleaks --redact` | Un secret détecté n'est recopié ni dans les logs ni dans les artifacts |
 | **Rapports hors du code analysé** | Rapports écrits dans `$RUNNER_TEMP`, vidé par le runner à chaque job | Les outils n'analysent pas leurs propres rapports (faux positifs observés pendant les tests) |
@@ -166,8 +173,10 @@ Chaque résultat affiche le fichier, la ligne de code concernée et le message d
 | `actions/setup-python` | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
+| `aquasecurity/setup-trivy` (dans `trivy_scan.yml`) | v0.3.1 | `81e514348e19b6112ce2a7e3ecbafe19c1e1f567` |
+| `github/codeql-action/upload-sarif` (dans `trivy_scan.yml`, dépôt miroir uniquement) | v4.39.5 | `915412ff23e8b7659517e607487dbeae018f2934` |
 | Gitleaks | 8.30.1 | SHA-256 `551f6fc8…2470eb` |
-| Trivy | 0.77.0 | SHA-256 `c9504e6f…cd9a6` |
+| Trivy | 0.77.0 | `version: v0.77.0` de `setup-trivy` |
 | Semgrep | 1.188.0 | version épinglée (`pip install semgrep==1.188.0`) |
 
 ---
@@ -196,6 +205,7 @@ Les résultats apparaissent à trois endroits sur GitHub :
 | Job bloqué sur *« Waiting for a runner to pick up this job »* | Aucun runner Epitech disponible, ou label `self-hosted` incorrect |
 | ❌ *« Runner Linux x86_64 requis »* | Architecture du runner différente |
 | ❌ à l'installation de Gitleaks ou Trivy | `curl`, `tar` ou `sha256sum` absent, ou téléchargement bloqué par le réseau |
+| ❌ au *« Build de l'image »* ou au tableau Trivy (`trivy_scan.yml`) | Docker ou `jq` absent du runner |
 | ❌ à *« Installer Python »* | `setup-python` non compatible avec le système du runner |
 | Aucun check n'apparaît | GitHub Actions désactivé, ou en attente d'approbation (*Approve and run* dans l'onglet *Actions*) |
 
@@ -205,10 +215,13 @@ Ils sont disponibles en bas de la page d'une exécution (onglet *Actions*, puis 
 
 | Artifact | Contenu | Conservation |
 | :--- | :--- | :--- |
-| `report-gitleaks` | `gitleaks.json`, `gitleaks.sarif` | 30 jours |
-| `report-semgrep` | `semgrep.json`, `semgrep.sarif`, `semgrep.txt` | 30 jours |
-| `report-trivy` | `trivy.json`, `trivy.sarif`, `trivy.txt` (tableau) | 30 jours |
-| `security-metrics` | `metrics.json`, `metrics.md` | 90 jours |
+| `report-gitleaks` | `gitleaks.json`, `gitleaks.sarif` | 7 jours |
+| `report-semgrep` | `semgrep.json`, `semgrep.sarif`, `semgrep.txt` | 7 jours |
+| `trivy-repo-reports-<horodatage>` | `trivy-repo-<horodatage>.json`, `.sarif`, `.txt` (tableau) | 7 jours |
+| `trivy-image-reports-<horodatage>` | `trivy-image-<horodatage>.json`, `.sarif`, `.txt` | 7 jours |
+| `security-metrics` | `metrics.json`, `metrics.md` | 7 jours |
+
+**7 jours est la durée maximale autorisée par le dépôt.** Pour garder une trace durable, télécharger les rapports et les ajouter dans `reports/` via une PR.
 
 Les fichiers `.sarif` sont au format standard des outils d'analyse : ils peuvent être importés dans l'onglet *Security* d'un dépôt disposant de GitHub Code Scanning (voir l'issue #30, dépôt miroir).
 
@@ -217,16 +230,21 @@ Les fichiers `.sarif` sont au format standard des outils d'analyse : ils peuvent
 Le job `metrics` affiche un tableau dans le **résumé de l'exécution** (page principale du workflow). Les sévérités sont ramenées à une échelle commune :
 
 - **Trivy** : CRITICAL / HIGH / MEDIUM / LOW / UNKNOWN, inchangées ;
-- **Semgrep** : ERROR → HIGH, WARNING → MEDIUM, INFO → LOW ;
+- **Semgrep** : ERROR → HIGH, WARNING → MEDIUM, INFO → LOW (les règles récentes, déjà exprimées en CRITICAL / HIGH / MEDIUM / LOW, sont conservées) ;
 - **Gitleaks** : tout secret → CRITICAL.
 
 Résultat obtenu en simulation locale sur l'état actuel de `main` :
 
 | Analyse | CRITICAL | HIGH | MEDIUM | LOW | Total |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| Secrets (Gitleaks) | 0 | 0 | 0 | 0 | 0 |
-| SAST (Semgrep) | 0 | 4 | 8 | 0 | 12 |
-| SCA (Trivy) | 1 | 6 | 6 | 2 | 15 |
+| Secrets — historique Git (Gitleaks) | 0 | 0 | 0 | 0 | 0 |
+| Secrets — fichiers actuels (Trivy) | 0 | 0 | 1 | 0 | 1 |
+| SAST — code source (Semgrep) | 0 | 4 | 10 | 0 | 14 |
+| SCA — dépendances (Trivy) | 1 | 6 | 6 | 2 | 15 |
+| Configuration — Dockerfile (Trivy) | 0 | 0 | 0 | 0 | 0 |
+| Image Docker (Trivy) | 1 | 7 | 14 | 2 | 24 |
+
+Le secret relevé par Trivy est le même JWT d'exemple que celui ignoré par Gitleaks (voir section 5). Trivy le classe en MEDIUM et ne bloque pas.
 
 ---
 
@@ -236,7 +254,7 @@ Résultat obtenu en simulation locale sur l'état actuel de `main` :
 | :--- | :--- | :--- |
 | Gitleaks | [.gitleaksignore](../../.gitleaksignore) | Une empreinte par ligne, **avec un commentaire justificatif**, validée en PR. Fichier lu aussi par le hook pre-commit |
 | Semgrep | Commentaire `# nosemgrep: <règle>` sur la ligne concernée | Justification obligatoire dans la PR |
-| Trivy | `.trivyignore` (à créer si besoin) | Un identifiant CVE par ligne, avec justification et date de revue |
+| Trivy | [.trivyignore](../../.trivyignore) (issue #9) | Un identifiant par ligne, avec justification, auteur, date, PR et date d'expiration (`exp:`) |
 
 ### Exception actuelle : le JWT d'exemple d'`openapi3.yml`
 
@@ -301,19 +319,20 @@ git log -S "n17N4AxTbL4" --oneline     # quel commit a ajouté ce texte ?
 
 | Vérification | Résultat |
 | :--- | :--- |
-| Sommes SHA-256 de Gitleaks et Trivy | Conformes aux fichiers `checksums.txt` publiés |
+| Somme SHA-256 de Gitleaks | Conforme au fichier `checksums.txt` publié |
 | SHA des actions | Résolus avec `git ls-remote` ; tags légers, donc SHA de commit |
-| Simulation locale des 3 scans et du script de métriques | Rapports JSON, SARIF et texte générés ; tableau de métriques correct |
-| `actionlint` 1.7.12 | Aucune erreur |
-| `zizmor` 1.33.1 (audit de sécurité des workflows) | Seul avertissement : usage de runners auto-hébergés, imposé par le sujet |
+| Simulation locale : Gitleaks, Semgrep, et les deux scans Trivy avec les commandes exactes de `trivy_scan.yml`, puis le script de métriques | Rapports générés ; le script lit bien les rapports horodatés de `trivy_scan.yml` ; tableau de métriques correct |
+| `actionlint` 1.7.12 sur `sec_ci.yml` et `trivy_scan.yml` | Aucune erreur (appel du workflow réutilisable et permissions validés) |
+| `zizmor` 1.33.1 (audit de sécurité des workflows) | Version de Trivy non figée dans `trivy_scan.yml` relevée puis corrigée (`version: v0.77.0`) ; reste une suggestion de syntaxe (`$/` au lieu de `./`) non appliquée, `./` étant la syntaxe documentée |
 | Semgrep `p/github-actions` sur `.github/` | Aucun résultat sur `sec_ci.yml` |
 
 ---
 
 ## 7. Limites
 
-- **Runners auto-hébergés.** Contrairement aux runners hébergés par GitHub, ils peuvent conserver un état entre deux exécutions et sont partagés. Le workflow limite le risque (outils et rapports dans `$RUNNER_TEMP`, aucun secret, permissions minimales) mais ne contrôle ni l'image ni l'isolation de ces machines. Prérequis non vérifiés avant la première exécution : Linux x86_64, `curl`, `tar`, `sha256sum`, accès réseau à GitHub, PyPI, au registre Semgrep et à la base de vulnérabilités de Trivy.
-- **Couverture SCA partielle.** Trivy lit `requirements.txt` sans environnement installé : seules les dépendances **directes** déclarées sont analysées. Les dépendances transitives (Werkzeug, par exemple, relevé dans l'image Docker) ne le sont pas. L'image Docker elle-même n'est pas scannée dans ce workflow.
+- **Runners auto-hébergés.** Contrairement aux runners hébergés par GitHub, ils peuvent conserver un état entre deux exécutions et sont partagés. Le workflow limite le risque (outils et rapports dans `$RUNNER_TEMP`, aucun secret, permissions minimales) mais ne contrôle ni l'image ni l'isolation de ces machines. Prérequis non vérifiés avant la première exécution : Linux x86_64, `curl`, `tar`, `sha256sum`, **Docker** et **`jq`** (utilisés par `trivy_scan.yml`), accès réseau à GitHub, PyPI, au registre Semgrep et à la base de vulnérabilités de Trivy.
+- **Couverture SCA du dépôt partielle.** Sur le dépôt, Trivy lit `requirements.txt` sans environnement installé : seules les dépendances **directes** déclarées sont analysées. Les dépendances transitives (Werkzeug, par exemple) ne sont vues que par le **scan de l'image Docker**, qui contient les paquets réellement installés.
+- **Trivy non vérifié par hash.** Trivy est installé par `setup-trivy` à une version fixe, mais sans vérification SHA-256 explicite dans le workflow, contrairement à Gitleaks.
 - **Dépendance au réseau.** Les règles Semgrep `p/default` et `p/python` et la base de Trivy sont téléchargées à chaque exécution : leur contenu évolue, donc les résultats peuvent varier d'une exécution à l'autre sans modification du code.
 - **Semgrep non vérifié par hash.** Semgrep est installé via `pip` à une version épinglée, mais sans vérification des empreintes de ses dépendances (`--require-hashes`).
 - **Analyse statique uniquement.** Le SAST ne détecte ni la BOLA, ni le mass assignment, ni l'absence de limitation de débit : ces failles dépendent de la logique métier et demandent des tests dynamiques (DAST).

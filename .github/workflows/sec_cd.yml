@@ -3,7 +3,7 @@ name: sec_cd
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: ["sec_ci"] # se déclanche toujours apres la CI
+    workflows: ["sec_ci"] # se déclenche toujours après la CI
     types:
       - completed
     branches:
@@ -17,7 +17,6 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io # service d'hébergement et de gestion d'images de conteneurs intégré directement à GitHub
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   build-push-and-verify:
@@ -33,15 +32,22 @@ jobs:
       id-token: write
     steps:
       - name: Récupérer le dépôt
-        uses: actions/checkout@<SHA_ACTIONS_CHECKOUT>
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # GHCR n'accepte que des minuscules : github.repository contient des majuscules
+      # (EpitechBachelorPromo2027/...). On calcule le nom une fois, pour tous les steps suivants.
+      - name: Normaliser le nom de l'image en minuscules
+        run: |
+          set -euo pipefail
+          echo "IMAGE_REPO=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
       - name: Configurer Docker Buildx
-        uses: docker/setup-buildx-action@<SHA_DOCKER_SETUP_BUILDX>
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Connexion au registre GHCR
-        uses: docker/login-action@<SHA_DOCKER_LOGIN>
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -49,16 +55,16 @@ jobs:
 
       - name: Calculer les tags de l'image
         id: meta
-        uses: docker/metadata-action@<SHA_DOCKER_METADATA>
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ env.IMAGE_REPO }}
           tags: |
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Construire et pousser l'image sur GHCR
         id: build_push
-        uses: docker/build-push-action@<SHA_DOCKER_BUILD_PUSH>
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
@@ -68,7 +74,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Installer Trivy
-        uses: aquasecurity/setup-trivy@<SHA_SETUP_TRIVY>
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           cache: true
 
@@ -76,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           TS=$(date -u +%Y%m%dT%H%M%SZ)
-          IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}"
+          IMAGE_REF="${IMAGE_REPO}@${{ steps.build_push.outputs.digest }}"
           mkdir -p reports/cd
           SBOM_FILE="reports/cd/sbom-${TS}.cdx.json"
 
@@ -94,40 +100,49 @@ jobs:
           echo "SBOM_FILE=$SBOM_FILE" >> "$GITHUB_ENV"
 
       - name: Archiver le SBOM en artefact
-        uses: actions/upload-artifact@<SHA_UPLOAD_ARTIFACT>
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-ghcr-${{ github.run_id }}
           path: ${{ env.SBOM_FILE }}
           retention-days: 90
 
       - name: Installer Cosign
-        uses: sigstore/cosign-installer@<SHA_COSIGN_INSTALLER>
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Signer, vérifier et attacher le SBOM sur GHCR
-        env:
-          COSIGN_EXPERIMENTAL: "true"
+      # Signature keyless (identité OIDC du workflow), puis vérification de l'identité attendue.
+      # Le SBOM est attaché sous forme d'attestation CycloneDX signée
+      # (`cosign attach sbom` est déprécié et ne signe pas le SBOM).
+      - name: Signer, vérifier et attester le SBOM sur GHCR
         run: |
           set -euo pipefail
-          IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}"
+          IMAGE_REF="${IMAGE_REPO}@${{ steps.build_push.outputs.digest }}"
+          IDENTITY_REGEXP="^https://github.com/${{ github.repository }}/"
+          OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
           cosign sign --yes "$IMAGE_REF"
 
           cosign verify "$IMAGE_REF" \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
+            --certificate-identity-regexp="$IDENTITY_REGEXP" \
+            --certificate-oidc-issuer="$OIDC_ISSUER"
 
-          cosign attach sbom \
-            --sbom "${{ env.SBOM_FILE }}" \
+          cosign attest --yes \
             --type cyclonedx \
+            --predicate "$SBOM_FILE" \
             "$IMAGE_REF"
+
+          cosign verify-attestation "$IMAGE_REF" \
+            --type cyclonedx \
+            --certificate-identity-regexp="$IDENTITY_REGEXP" \
+            --certificate-oidc-issuer="$OIDC_ISSUER" > /dev/null
 
       - name: Publier le résumé de livraison
         run: |
           set -euo pipefail
           {
             echo "### Résumé sec_cd"
-            echo "- Image : \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}\`"
+            echo "- Image : \`${IMAGE_REPO}@${{ steps.build_push.outputs.digest }}\`"
             echo "- Tags : \`${{ steps.meta.outputs.tags }}\`"
-            echo "- SBOM : \`${{ env.SBOM_FILE }}\`"
+            echo "- SBOM : \`${SBOM_FILE}\`"
             echo "- Signature Cosign : signée et vérifiée"
+            echo "- SBOM CycloneDX : attesté et vérifié"
           } >> "$GITHUB_STEP_SUMMARY"

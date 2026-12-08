@@ -1,0 +1,133 @@
+name: sec_cd
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["sec_ci"] # se déclanche toujours apres la CI
+    types:
+      - completed
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: sec-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io # service d'hébergement et de gestion d'images de conteneurs intégré directement à GitHub
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-push-and-verify:
+    name: "Build, publication GHCR, scan image, SBOM et signature Cosign"
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: [self-hosted]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@<SHA_ACTIONS_CHECKOUT>
+        with:
+          persist-credentials: false
+
+      - name: Configurer Docker Buildx
+        uses: docker/setup-buildx-action@<SHA_DOCKER_SETUP_BUILDX>
+
+      - name: Connexion au registre GHCR
+        uses: docker/login-action@<SHA_DOCKER_LOGIN>
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Calculer les tags de l'image
+        id: meta
+        uses: docker/metadata-action@<SHA_DOCKER_METADATA>
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Construire et pousser l'image sur GHCR
+        id: build_push
+        uses: docker/build-push-action@<SHA_DOCKER_BUILD_PUSH>
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Installer Trivy
+        uses: aquasecurity/setup-trivy@<SHA_SETUP_TRIVY>
+        with:
+          cache: true
+
+      - name: Scanner les vulnérabilités de l'image et générer le SBOM
+        run: |
+          set -euo pipefail
+          TS=$(date -u +%Y%m%dT%H%M%SZ)
+          IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}"
+          mkdir -p reports/cd
+          SBOM_FILE="reports/cd/sbom-${TS}.cdx.json"
+
+          trivy image \
+            --exit-code 1 \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed \
+            "$IMAGE_REF"
+
+          trivy image \
+            --format cyclonedx \
+            --output "$SBOM_FILE" \
+            "$IMAGE_REF"
+
+          echo "SBOM_FILE=$SBOM_FILE" >> "$GITHUB_ENV"
+
+      - name: Archiver le SBOM en artefact
+        uses: actions/upload-artifact@<SHA_UPLOAD_ARTIFACT>
+        with:
+          name: sbom-ghcr-${{ github.run_id }}
+          path: ${{ env.SBOM_FILE }}
+          retention-days: 90
+
+      - name: Installer Cosign
+        uses: sigstore/cosign-installer@<SHA_COSIGN_INSTALLER>
+
+      - name: Signer, vérifier et attacher le SBOM sur GHCR
+        env:
+          COSIGN_EXPERIMENTAL: "true"
+        run: |
+          set -euo pipefail
+          IMAGE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}"
+
+          cosign sign --yes "$IMAGE_REF"
+
+          cosign verify "$IMAGE_REF" \
+            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
+
+          cosign attach sbom \
+            --sbom "${{ env.SBOM_FILE }}" \
+            --type cyclonedx \
+            "$IMAGE_REF"
+
+      - name: Publier le résumé de livraison
+        run: |
+          set -euo pipefail
+          {
+            echo "### Résumé sec_cd"
+            echo "- Image : \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}\`"
+            echo "- Tags : \`${{ steps.meta.outputs.tags }}\`"
+            echo "- SBOM : \`${{ env.SBOM_FILE }}\`"
+            echo "- Signature Cosign : signée et vérifiée"
+          } >> "$GITHUB_STEP_SUMMARY"

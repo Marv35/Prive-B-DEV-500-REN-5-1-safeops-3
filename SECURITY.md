@@ -97,7 +97,7 @@ Empêcher qu'un secret (mot de passe, token, clé d'API, clé privée) soit comm
 #### Limites
 
 - **L'historique n'est pas analysé.** Seuls les nouveaux changements sont contrôlés. Un scan complet (`gitleaks detect --source .`) relève déjà un token JWT d'exemple dans [openapi3.yml](../openapi_specs/openapi3.yml). Il est antérieur au hook et reste à qualifier : vrai secret ou faux positif.
-- **Les secrets faibles ne sont pas détectés.** La clé de signature des JWT, `SECRET_KEY = 'random'` dans [config.py](../config.py), passe sans alerte : elle est trop courte et pas assez aléatoire pour les règles de gitleaks. C'est pourtant une vulnérabilité réelle, car elle permet de forger des tokens.
+- **Les secrets faibles ne sont pas détectés.** La clé de signature des JWT de l'instance vulnérable, `SECRET_KEY = 'random'` dans [config.py](config.py), passe sans alerte : elle est trop courte et pas assez aléatoire pour les règles de gitleaks. C'est pourtant une vulnérabilité réelle, car elle permet de forger des tokens. Elle est conservée volontairement pour l'instance de démonstration (`vulnerable=1`) ; l'instance sécurisée utilise une clé externe (voir [4.1](#41-clé-de-signature-des-jwt)).
 - **Faux positifs possibles** : une valeur d'exemple ou de test peut bloquer un commit. Toute exception (fichier `.gitleaksignore` ou commentaire `gitleaks:allow`) doit être justifiée dans la pull request.
 
 ### 1.2 Interdiction des commits directs sur `main` (no-commit-to-branch)
@@ -267,3 +267,48 @@ Contrôler côté serveur, indépendamment des postes des collaborateurs :
 - **Analyse statique uniquement.** La BOLA, le mass assignment ou l'absence de limitation de débit dépendent de la logique métier et ne sont pas détectés.
 - **Résultats variables.** Les règles Semgrep et la base de Trivy sont téléchargées à chaque exécution : les résultats peuvent évoluer sans modification du code.
 - **Couverture SCA du dépôt partielle.** `requirements.txt` ne liste que les dépendances directes ; les dépendances transitives ne sont vues que par le scan de l'image Docker.
+
+---
+
+## 4. Corrections du code de VAmPI
+
+Corrections réalisées dans le cadre de l'issue #17. Elles s'appliquent **uniquement à l'instance sécurisée** (`vulnerable=0`, port `5001`). L'instance de démonstration (`vulnerable=1`, port `5002`) garde volontairement les failles d'origine : chaque correction est placée dans une branche `if vuln:` / `else`.
+
+### 4.1 Clé de signature des JWT
+
+#### Objectif
+
+Empêcher la falsification des jetons d'authentification. VAmPI signe ses JWT (HS256) avec la clé codée en dur `SECRET_KEY = 'random'`. Cette clé est publique (elle figure dans le code source) et triviale à deviner : n'importe qui peut forger un jeton valide au nom de n'importe quel utilisateur, administrateur compris.
+
+#### Méthode et outil
+
+- **Configuration** : [config.py](config.py), [docker-compose.yaml](docker-compose.yaml), [.env.example](.env.example)
+- **Fonctionnement** :
+  - avec `vulnerable=0`, [config.py](config.py) lit la clé dans la variable d'environnement `JWT_SECRET_KEY`. Si elle est absente ou fait moins de 32 caractères, l'application **refuse de démarrer** (`RuntimeError`) au lieu de se rabattre sur une clé faible ;
+  - avec `vulnerable=1`, la clé `'random'` est conservée, marquée `# nosemgrep` avec sa justification ;
+  - [docker-compose.yaml](docker-compose.yaml) transmet `JWT_SECRET_KEY` au service sécurisé depuis un fichier `.env` local, **exclu de Git** par le [.gitignore](.gitignore). La syntaxe `${JWT_SECRET_KEY:?...}` fait échouer `docker compose` si la variable n'est pas définie.
+- **Utilisation** (une fois par clone) :
+
+  ```sh
+  cp .env.example .env
+  python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # génère une clé
+  # coller la valeur générée après JWT_SECRET_KEY= dans .env
+  docker compose up -d --build
+  ```
+
+- **Vérification** :
+
+  | Test | Résultat attendu |
+  | :--- | :--- |
+  | Jeton administrateur forgé avec la clé `'random'`, envoyé à l'instance sécurisée (`5001`) | `401` : jeton rejeté |
+  | Même jeton envoyé à l'instance vulnérable (`5002`) | `200` : accès administrateur (démonstration de la faille) |
+  | Démarrage avec `vulnerable=0` sans `JWT_SECRET_KEY`, ou avec une clé de moins de 32 caractères | Démarrage refusé |
+  | `docker compose up` sans fichier `.env` | Compose refuse de démarrer |
+
+#### Limites
+
+- **La clé n'est protégée que par le fichier `.env` et l'hôte.** Elle est stockée en clair sur la machine et visible dans l'environnement du conteneur (`docker inspect`). Pas de gestionnaire de secrets (Docker secrets, Vault...).
+- **La longueur est contrôlée, pas l'aléa.** Une clé de 32 caractères prévisible (`aaaa...`) est acceptée : la génération avec `secrets.token_urlsafe` relève de la discipline de chacun.
+- **Pas de rotation.** Changer la clé invalide immédiatement tous les jetons en cours ; aucune période de transition n'est gérée.
+- **L'instance `5002` reste falsifiable**, par conception.
+- **Seule la clé est corrigée.** Les autres faiblesses liées aux jetons (absence de révocation, durée de vie configurable via `tokentimetolive`) ne sont pas traitées ici.

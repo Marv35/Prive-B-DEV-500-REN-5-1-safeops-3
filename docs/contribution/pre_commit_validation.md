@@ -32,7 +32,7 @@ Lors de la première passe avant le passage en mode détection uniquement, les h
 - `reports/trivy-2026-12-03_0028.txt` *(ajout de fin de ligne)*
 - `docs/context.md` *(suppression d'espaces en fin de ligne)*
 - `docs/technical_stack.md` *(ajout de fin de ligne + suppression d'espaces en fin de ligne)*
-- `docs/Inspection_initial_scan_of_Trivy.md` *(ajout de fin de ligne + suppression d'espaces en fin de ligne)*
+- `docs/inspection/trivy_scan_initial.md` *(ajout de fin de ligne + suppression d'espaces en fin de ligne)*
 
 ## 4. Scan complet des secrets (`Gitleaks` en mode manuel)
 

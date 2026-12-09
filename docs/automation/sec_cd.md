@@ -52,7 +52,7 @@ Un tag Docker (`latest` ou `sha-...`) est mutable : il peut être réassigné à
 
 ### Pourquoi `--ignore-unfixed` sur le scan image CD
 
-L'application VAmPI embarque des paquets dont certaines CVE n'ont pas encore de correctif amont disponible (*unfixed*) ou font l'objet d'une dette documentée dans [.trivyignore](../../.trivyignore) et [SECURITY.md](../SECURITY.md). L'option `--ignore-unfixed` associée à `--severity CRITICAL,HIGH` permet de bloquer toute régression ou vulnérabilité critique/haute corrigeable sans bloquer la chaîne de livraison sur des failles sans correctif existant.
+L'application VAmPI embarque des paquets dont certaines CVE n'ont pas encore de correctif amont disponible (*unfixed*) ou font l'objet d'une dette documentée dans [.trivyignore](../../.trivyignore) et [SECURITY.md](../../SECURITY.md). L'option `--ignore-unfixed` associée à `--severity CRITICAL,HIGH` permet de bloquer toute régression ou vulnérabilité critique/haute corrigeable sans bloquer la chaîne de livraison sur des failles sans correctif existant.
 
 ### Pourquoi `cosign attest` plutôt que `cosign attach sbom`
 

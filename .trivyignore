@@ -13,7 +13,7 @@
 # Faux positif : paquet present mais fonction vulnerable jamais appelee.
 # Auteur : prenom / date : AAAA-MM-JJ / PR : #12
 # CVE-2099-0001 exp:2027-03-31
-# --- Dettes de securite (issue #14) : registre dans docs/SECURITY.md, section 2.3 ---
+# --- Dettes de securite (issue #14) : registre dans SECURITY.md, section 2.3 ---
 #
 # DETTE-001 - Werkzeug 2.2.3 (dependance de Flask), corrige en 3.0.3.
 # Risque : execution de code via le debogueur Werkzeug (console interactive).

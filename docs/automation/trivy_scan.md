@@ -10,7 +10,7 @@ VAmPI est **volontairement vulnérable** : un scan trouvera toujours des finding
 
 > Mode actuel (issue #14) : **bloquant sur les CRITICAL et HIGH corrigeables**. Les scans produisent toujours leurs rapports complets ; une dernière étape « Gate » fait échouer le job s'il reste une vulnérabilité CRITICAL ou HIGH ayant une version corrigée (voir 3.3). Le reste est signalé sans bloquer.
 >
-> **Intégration à `sec_ci.yml` (issue #13) :** ce workflow est désormais **appelé** par le job `sca` de `sec_ci.yml` (*reusable workflow*). Il fournit l'analyse Trivy de la CI de sécurité, à côté de Gitleaks et de Semgrep, et ses rapports alimentent le tableau de métriques commun. Voir [docs/automation/sec_ci.md](../automation/sec_ci.md).
+> **Intégration à `sec_ci.yml` (issue #13) :** ce workflow est désormais **appelé** par le job `sca` de `sec_ci.yml` (*reusable workflow*). Il fournit l'analyse Trivy de la CI de sécurité, à côté de Gitleaks et de Semgrep, et ses rapports alimentent le tableau de métriques commun. Voir [docs/automation/sec_ci.md](sec_ci.md).
 
 ## 2. Fichiers
 
@@ -18,7 +18,7 @@ VAmPI est **volontairement vulnérable** : un scan trouvera toujours des finding
 |---|---|
 | `.github/workflows/trivy_scan.yml` | Scans Trivy automatiques (dépôt + image) |
 | `.trivyignore` | Gestion ciblée des faux positifs et des dettes de sécurité acceptées (voir section 4) |
-| `docs/security/automatisation_securite.md` | Ce document |
+| `docs/automation/trivy_scan.md` | Ce document |
 
 La mise à jour automatique des dépendances (Dependabot) est documentée séparément dans `docs/DEPENDABOT.md`.
 

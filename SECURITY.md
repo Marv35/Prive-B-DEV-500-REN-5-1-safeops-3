@@ -151,9 +151,8 @@ Hooks de [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) `v6.
 [Dependabot](https://docs.github.com/en/code-security/dependabot/dependabot-version-updates) ouvre automatiquement une pull request quand une version plus récente d'une dépendance existe. Chaque PR suit les règles du [CONTRIBUTING.md](CONTRIBUTING.md) : relue par un autre membre de l'équipe avant fusion, aucune fusion automatique.
 
 - **Configuration** : [.github/dependabot.yml](.github/dependabot.yml)
-- **Documentation détaillée** : [DEPENDABOT.md](docs/automation/dependabot.md)
 
-Les limites communes à tous les mécanismes sont regroupées en [2.3](#23-limites-communes-à-dependabot).
+Les limites sont décrites dans chaque sous-section ([2.1](#21-mises-à-jour-de-versions-pip-github-actions-docker), [2.2](#22-mises-à-jour-bloquantes-et-dettes-de-sécurité)).
 
 ### 2.1 Mises à jour de versions (pip, GitHub Actions, Docker)
 

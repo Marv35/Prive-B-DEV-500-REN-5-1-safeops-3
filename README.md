@@ -1,97 +1,177 @@
-# VAmPI
-**The Vulnerable API** *(Based on OpenAPI 3)*
-![vampi](https://i.imgur.com/zR0quKf.jpg)
+# SafeOps - Chaîne d'Intégration et de Livraison Sécurisée (DevSecOps)
 
-[![Docker Image CI](https://github.com/erev0s/VAmPI/actions/workflows/docker-image.yml/badge.svg)](https://github.com/erev0s/VAmPI/actions/workflows/docker-image.yml) ![Docker Pulls](https://img.shields.io/docker/pulls/erev0s/vampi)
+Ce dépôt héberge le projet **SafeOps**, dont l'objectif est d'industrialiser et de sécuriser le cycle de vie d'une application existante (**VAmPI**) à travers des garde-fous locaux (*pre-commit*), une conteneurisation durcie, une isolation réseau multi-environnements et des pipelines automatisés d'intégration et de livraison continues (**GitHub Actions**).
 
+---
 
-VAmPI is a vulnerable API made with Flask and it includes vulnerabilities from the OWASP top 10 vulnerabilities for APIs. It was created as I wanted a vulnerable API to evaluate the efficiency of tools used to detect security issues in APIs. It includes a switch on/off to allow the API to be vulnerable or not while testing. This allows to cover better the cases for false positives/negatives. VAmPI can also be used for learning/teaching purposes. You can find a bit more details about the vulnerabilities in [erev0s.com](https://erev0s.com/blog/vampi-vulnerable-api-security-testing/).
+## 1. Présentation de l'Application Cible (VAmPI)
 
+- **Source de référence :** [`erev0s/VAmPI`](https://github.com/erev0s/VAmPI) — Commit figé `f16052dce83f05847133ec98f01c5193a41de7d8` (`f16052d`).
+- **Nature :** API REST volontairement vulnérable en Python conçue pour illustrer les failles de l'**OWASP API Security Top 10**.
+- **Objectif SafeOps :** Mettre en place une chaîne DevSecOps fiable (contrôles pré-commit, conteneurisation durcie non-root, isolation réseau Docker Compose, scans SAST/SCA/Secrets, génération de SBOM et signature *keyless* vers GHCR) sans réécrire le code métier de l'application.
 
-#### Features
- - Based on OWASP Top 10 vulnerabilities for APIs.
- - OpenAPI3 specs and Postman Collection included.
- - Global switch on/off to have a vulnerable environment or not.
- - Token-Based Authentication (Adjust lifetime from within app.py)
- - Available Swagger UI to directly interact with the API
+---
 
-VAmPI's flow of actions is going like this: an unregistered user can see minimal information about the dummy users included in the API. A user can register and then login to be allowed using the token received during login to post a book. For a book posted the data accepted are the title and a secret about that book. Each book is unique for every user and only the owner of the book should be allowed to view the secret.
+## 2. Cartographie Technique & Architecture
 
-A quick rundown of the actions included can be seen in the following table:
+### 2.1 Stack Technique
 
-| **Action** |            **Path**           |                     **Details**                    |
-|:----------:|:-----------------------------:|:--------------------------------------------------:|
-|     GET    |           /createdb           | Creates and populates the database with dummy data |
-|     GET    |               /               |                     VAmPI home                     |
-|     GET    |               /me             |           Displays the user that is logged in       |
-|     GET    |           /users/v1           |      Displays all users with basic information     |
-|     GET    |        /users/v1/_debug       |         Displays all details for all users         |
-|    POST    |       /users/v1/register      |                  Register new user                 |
-|    POST    |        /users/v1/login        |                   Login to VAmPI                   |
-|     GET    |      /users/v1/{username}     |              Displays user by username             |
-|   DELETE   |      /users/v1/{username}     |       Deletes user by username (Only Admins)       |
-|     PUT    |   /users/v1/{username}/email  |             Update a single users email            |
-|     PUT    | /users/v1/{username}/password |                Update users password               |
-|     GET    |           /books/v1           |                 Retrieves all books                |
-|    POST    |           /books/v1           |                    Add new book                    |
-|     GET    |        /books/v1/{book}       |      Retrieves book by title along with secret     |
+| Couche | Technologies / Outils | Rôle |
+| :--- | :--- | :--- |
+| **Langage & Runtime** | Python 3 (compatible 3.11 / 3.12 ; image conteneur `python:3.11-slim`) | Exécution de l'API |
+| **Framework Web & API** | `Flask 2.2.2`, `connexion 2.14.2`, `Werkzeug 2.2.3` | Routage HTTP et validation OpenAPI 3 |
+| **Documentation API** | OpenAPI 3 (`openapi_specs/`), `swagger-ui-bundle 0.0.9` | Interface interactive exposée sur `/ui/` |
+| **Base de données & ORM** | `SQLAlchemy 2.0.2`, `Flask-SQLAlchemy 3.0.3` | Persistance SQLite des utilisateurs et des livres |
+| **Authentification** | `PyJWT 2.6.0`, `itsdangerous 2.2.0` | Génération et vérification des jetons JWT |
+| **Garde-fous locaux** | `pre-commit` (`.pre-commit-config.yaml`) | Blocage de `main`, validation YAML/JSON, détection de secrets |
+| **Conteneurisation** | Docker (*multi-stage*, non-root, `.dockerignore`), Docker Compose | Exécution isolée, reproductible et segmentée par réseau |
+| **Audit & Sécurité** | Trivy (`.trivyignore`), Gitleaks, Semgrep, Cosign, Syft | Scans de vulnérabilités, secrets, SAST, SBOM et signature |
+| **CI/CD & Registre** | GitHub Actions (`trivy_scan.yml`, `docker-image.yml`, futurs `sec_ci.yml` / `sec_cd.yml`), GHCR | Automatisation des contrôles et publication d'artefacts signés |
 
-For more details you can either run VAmPI and visit `http://127.0.0.1:5000/ui/` or use a service like the [swagger editor](https://editor.swagger.io) supplying the OpenAPI specification which can be found in the directory `openapi_specs`.
+### 2.2 Composants et Flux de Données
 
+```text
+[Client HTTP / Swagger UI (/ui/)]
+       │
+       │ Requête HTTP (JSON + Header Authorization: Bearer <JWT>)
+       ▼
+[Connexion + Flask (Port 5000 interne)] ──► Validation de schéma (openapi_specs / jsonschema)
+       │
+       ├──► GET /createdb ───────────────► Initialisation et peuplement de la base
+       ├──► /users/v1/* ─────────────────► Gestion des comptes & émission JWT (POST /users/v1/login)
+       └──► /books/v1/* ─────────────────► Gestion des livres et secrets associés (protégé par JWT)
+                 │
+                 ▼
+       [SQLAlchemy / Base SQLite]
+```
 
-#### List of Vulnerabilities
- - SQLi Injection
- - Unauthorized Password Change
- - Broken Object Level Authorization
- - Mass Assignment
- - Excessive Data Exposure through debug endpoint
- - User and Password Enumeration
- - RegexDOS (Denial of Service)
- - Lack of Resources & Rate Limiting
- - JWT authentication bypass via weak signing key
+- **Variables de configuration applicative (`app.py` / variables d'environnement Docker) :**
+  - `vuln` / `vulnerable` (`1` par défaut en mode vulnérable, `0` pour désactiver les comportements vulnérables) : interrupteur global permettant de comparer le comportement de l'API en mode durci (`vampi-secure`) et en mode baseline vulnérable (`vampi-vulnerable`).
+  - `alive` / `tokentimetolive` (`60` secondes par défaut) : durée de validité des jetons JWT émis lors de la connexion.
 
+### 2.3 Points d'Exposition et Vulnérabilités Connues (OWASP API Top 10)
 
+- **Endpoints principaux :**
+  - `GET /` et `GET /createdb` (initialisation obligatoire de la base de données).
+  - `GET /ui/` (interface Swagger UI).
+  - `GET /me`, `GET /users/v1`, `GET /users/v1/_debug`, `POST /users/v1/register`, `POST /users/v1/login`, `GET /users/v1/{username}`, `PUT /users/v1/{username}/email`, `PUT /users/v1/{username}/password`, `DELETE /users/v1/{username}`.
+  - `GET /books/v1`, `POST /books/v1`, `GET /books/v1/{book}`.
+- **Surfaces d'exposition connues de la baseline :**
+  - Exposition excessive de données (`GET /users/v1/_debug`).
+  - Failles de contrôle d'accès (*BOLA* sur la lecture des secrets de livres d'autrui, changement de mot de passe non autorisé, *Mass Assignment*).
+  - Faiblesses d'authentification et d'injection (contournement JWT via clé faible, injections SQL, *RegexDoS*, absence de *rate limiting*, énumération d'utilisateurs).
 
- ## Run it
-It is a Flask application so in order to run it you can install all requirements and then run the `app.py`.
-To install all requirements simply run `pip3 install -r requirements.txt` and then `python3 app.py`.
+---
 
-Or if you prefer you can also run it through docker or docker compose.
+## 3. Installation, Conteneurisation et Exécution Locale
 
- #### Run it through Docker
+### 3.1 Prérequis
+- **Python 3.11 ou 3.12** *(Note : `SQLAlchemy 2.0.2` est incompatible avec Python 3.14 en raison d'une erreur `TypingOnly`)*
+- **Docker** et **Docker Compose** (recommandé pour l'exécution isolée)
+- **pre-commit** et **Trivy** (pour les contrôles locaux)
 
- - Available in [Dockerhub](https://hub.docker.com/r/erev0s/vampi)
-~~~~
-docker run -p 5000:5000 erev0s/vampi:latest
-~~~~
+### 3.2 Lancement via environnement virtuel Python
 
-[Note: if you run Docker on newer versions of the MacOS, use `-p 5001:5000` to avoid conflicting with the AirPlay Receiver service. Alternatively, you could disable the AirPlay Receiver service in your System Preferences -> Sharing settings.]
+```bash
+# 1. Créer et activer l'environnement virtuel
+python -m venv .venv
+source .venv/bin/activate        # Linux / macOS
+# .\.venv\Scripts\Activate.ps1   # Windows PowerShell
 
-  #### Run it through Docker Compose
-`docker-compose` contains two instances, one instance with the secure configuration on port 5001 and another with insecure on port 5002:
-~~~~
-docker-compose up -d
-~~~~
+# 2. Installer les dépendances
+pip install -r requirements.txt
 
-## Available Swagger UI :rocket:
-Visit the path `/ui` where you are running the API and a Swagger UI will be available to help you get started!
-~~~~
-http://127.0.0.1:5000/ui/
-~~~~
+# 3. Démarrer l'API
+python app.py
+```
 
-## Customizing token timeout and vulnerable environment or not
-If you would like to alter the timeout of the token created after login or if you want to change the environment **not** to be vulnerable then you can use a few ways depending how you run the application.
+L'API est accessible sur `http://127.0.0.1:5000` et Swagger UI sur `http://127.0.0.1:5000/ui/`.
 
- - If you run it like normal with `python3 app.py` then all you have to do is edit the `alive` and `vuln` variables defined in the `app.py` itself. The `alive` variable is measured in seconds, so if you put `100`, then the token expires after 100 seconds. The `vuln` variable is like boolean, if you set it to `1` then the application is vulnerable, and if you set it to `0` the application is not vulnerable.
- - If you run it through Docker, then you must either pass environment variables to the `docker run` command or edit the `Dockerfile` and rebuild.
-   - Docker run example: `docker run -d -e vulnerable=0 -e tokentimetolive=300 -p 5000:5000 erev0s/vampi:latest`
-     - One nice feature to running it this way is you can startup a 2nd container with `vulnerable=1` on a different port and flip easily between the two.
+### 3.3 Lancement et Isolation via Docker Compose
 
-   - In the Dockerfile you will find two environment variables being set, the `ENV vulnerable=1` and the `ENV tokentimetolive=60`. Feel free to change it before running the docker build command.
+L'orchestration (`docker-compose.yaml`) déploie deux instances distinctes placées sur des réseaux Docker `bridge` dédiés afin d'éviter toute communication inter-conteneurs :
 
+| Service / Conteneur | Réseau isolé | Port exposé | Configuration (`vulnerable`) | Rôle |
+| :--- | :--- | :--- | :--- | :--- |
+| `vampi-secure` | `net-vampi-secure` | `127.0.0.1:5001 -> 5000` | `0` (mode durci) | Validation des correctifs et comportement sécurisé |
+| `vampi-vulnerable` | `net-vampi-vulnerable` | `127.0.0.1:5002 -> 5000` | `1` (mode vulnérable) | Environnement témoin pour les tests d'intrusion et outils DAST/SCA |
 
-## Frequently asked questions
- - **There is a database error upon reaching endpoints!**
-   - Make sure to issue a request towards the endpoint `/createdb` in order to populate the database.
+```bash
+# Valider la syntaxe et la résolution de la configuration Compose
+docker compose config
 
- [Picture from freepik - www.freepik.com](https://www.freepik.com/vectors/party)
+# Construire l'image multi-stage durcie et démarrer les deux services
+docker compose up -d --build
+
+# Vérifier l'état des conteneurs et l'isolation réseau
+docker compose ps
+docker network inspect b-dev-500-ren-5-1-safeops-3_net-vampi-secure
+docker network inspect b-dev-500-ren-5-1-safeops-3_net-vampi-vulnerable
+
+# Arrêter et nettoyer les conteneurs et réseaux
+docker compose down
+```
+
+> **Initialisation requise :** Avant toute requête métier, appeler `GET /createdb` sur l'instance ciblée (`http://127.0.0.1:5001/createdb` ou `http://127.0.0.1:5002/createdb`) pour créer les tables et peupler la base SQLite.
+
+---
+
+## 4. Gouvernance, Documentation et Garde-fous Locaux
+
+- **Workflow Git (`CONTRIBUTING.md`) :** Tout développement s'effectue sur une branche dédiée et fait l'objet d'une *Pull Request* relue avant fusion sur `main`.
+- **Hooks `pre-commit` (`.pre-commit-config.yaml`) :**
+  - Interdiction des commits directs sur la branche `main` (`no-commit-to-branch`).
+  - Validation syntaxique des fichiers YAML et JSON (`check-yaml`, `check-json`).
+  - Détection de secrets et clés privées avant chaque commit (`detect-private-key`, détection de secrets).
+- **Politique de sécurité (`SECURITY.md`) :** Détaille chaque mécanisme de sécurité (objectif, outil, limites), la stratégie de seuils de sévérité et la gestion des faux positifs (`.trivyignore`) ainsi que des dettes de sécurité documentées.
+- **Documentation technique (`docs/`) :**
+  - `docs/inspection/` : cartographie initiale (`context.md`, `data_flow.md`, `technical_stack.md`, `trivy_scan_initial.md`).
+  - `docs/contribution/` : justifications des configurations locales (`gitignore_justification.md`, `pre_commit_validation.md`).
+  - `docs/collaboration/` : Docker et Compose, avant et après durcissement (`docker_etat_initial.md`, `dockerfile_securise.md`, `compose_isolation_reseau.md`).
+  - `docs/automation/` : pipelines CI/CD, scans et dépendances (`sec_ci.md`, `sec_cd.md`, `trivy_scan.md`).
+  - `docs/guides/` : notes de cours sur les concepts CI/CD et la sécurité (`concepts_cicd.md`).
+
+---
+
+## 5. Architecture des Pipelines CI/CD (GitHub Actions)
+
+### 5.1 Workflows en place
+
+- **`.github/workflows/trivy_scan.yml` :** Analyse automatisée de vulnérabilités et de secrets via Trivy avec génération de rapports multi-formats (`.txt`, `.json`, `.sarif`), résumé dans le *Job Summary* GitHub Actions et conservation en *artifacts*.
+- **`.github/workflows/docker-image.yml` :** Vérification de la construction de l'image Docker.
+
+### 5.2 Architecture cible CI/CD (`sec_ci.yml` & `sec_cd.yml`)
+
+Les pipelines complets suivent les principes de moindre privilège (`GITHUB_TOKEN` restreint), d'exécution sur runners éphémères, d'épinglage des actions par hash SHA complet et de séparation des responsabilités :
+
+```text
+[Push / Merge sur main]
+       │
+       ▼
+┌─────────────────────────────────────────────────────────────┐
+│  CI : .github/workflows/sec_ci.yml (< 10 min)               │
+│  ├── Job 1 : Scan de secrets (Gitleaks / Trivy)             │
+│  ├── Job 2 : Analyse statique SAST (Semgrep / CodeQL)       │
+│  └── Job 3 : Analyse des dépendances SCA (Trivy)            │
+│        └─► Génération des rapports horodatés & métriques    │
+└──────────────────────────────┬──────────────────────────────┘
+                               │ Si gates validés
+                               ▼
+┌─────────────────────────────────────────────────────────────┐
+│  CD : .github/workflows/sec_cd.yml                          │
+│  ├── Build de l'image Docker (multi-stage, non-root)        │
+│  ├── Scan de vulnérabilités de l'image conteneur (Trivy)    │
+│  ├── Génération du SBOM (Syft / Trivy)                      │
+│  ├── Signature keyless & vérification (Cosign)              │
+│  └── Publication sur GHCR (Image + Attestation + SBOM)      │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 5.3 Historique des Audits et Métriques
+
+Les rapports d'audit produits à chaque jalon sont archivés dans `reports/` :
+
+- **Scans Trivy (`reports/trivy/`) :** `trivy-2026-12-03_0028.txt` (audit initial de référence).
+- **Contrôles Pre-commit (`reports/pre-commit/`) :** `pre-commit_202612-03_1436.txt`, `pre-commit_2026-03-12_1459.txt`.
+- **Audits Docker & Compose (`reports/docker/`) :** `docker_2026-04-12_1126.txt`, `docker_2026-04-12_1513.txt`, `docker_2026-04-12-1616.txt`, `dockerfile_securise_2026-12-05_1531.txt`.
+- *(À compléter au fil des runs CI/CD)* Tableau de suivi des exécutions sur `main` (captures d'écran des runs GitHub Actions, évolution des CVE par niveau de criticité `CRITICAL` / `HIGH` / `MEDIUM` / `LOW`, et liens vers les artefacts publiés sur GHCR).

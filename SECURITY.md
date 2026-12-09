@@ -2,7 +2,7 @@
 
 Ce document recense les **mécanismes de sécurité réellement en place** dans ce dépôt : outils, contrôles automatiques, configurations et corrections du code.
 
-Il ne liste pas les vulnérabilités de VAmPI. Leur inventaire se trouve dans le [README](README.md) et dans le dossier [docs/](docs/security).
+Il ne liste pas les vulnérabilités de VAmPI. Leur inventaire se trouve dans le [README](README.md) et dans le dossier [docs/](docs).
 
 ---
 
@@ -141,7 +141,7 @@ Hooks de [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) `v6.
 
 - **L'activation n'est pas automatique.** Les hooks ne s'exécutent que si chaque collaborateur a lancé `pre-commit install` dans son clone. Rien ne le vérifie.
 - **Ils sont contournables.** `git commit --no-verify` ignore tous les hooks. Le [CONTRIBUTING.md](CONTRIBUTING.md) l'interdit sans justification, mais rien ne l'empêche techniquement.
-- **Il n'y a pas de contrôle côté serveur.** Aucune étape de CI ne relance ces contrôles sur les pull requests. Un commit qui a échappé aux hooks locaux arrive donc tel quel sur GitHub.
+- **Le contrôle côté serveur est partiel.** La CI de sécurité (section 3) relance la détection de secrets (Gitleaks) sur tout l'historique à chaque pull request. Les autres hooks (YAML/JSON, conflits de fusion, `no-commit-to-branch`) ne sont pas rejoués côté serveur.
 - **Les dépendances externes ne sont pas contrôlées.** Les hooks sont téléchargés depuis GitHub à la version épinglée par un tag (`rev`). Un tag peut être déplacé par le mainteneur du dépôt distant ; seul un épinglage par hash de commit l'empêcherait.
 
 ---
@@ -205,3 +205,65 @@ Les dépendances à surveiller en priorité, relevées dans le [rapport Trivy](r
 
 - **Le registre est tenu à la main.** Rien ne vérifie qu'une PR refusée y a été inscrite.
 - **Une dette documentée reste une vulnérabilité.** L'inscription justifie le blocage mais ne corrige rien.
+
+### 2.3 Registre des dettes de sécurité
+
+Mises à jour effectuées dans le cadre de l'issue #14 (testées : `/createdb`, connexion, jeton valide et invalide) :
+
+| Dépendance | Avant | Après | CVE corrigées |
+| :--- | :--- | :--- | :--- |
+| `PyJWT` | `2.6.0` | `2.15.1` | 13 (1 CRITICAL, 5 HIGH, 6 MEDIUM, 1 LOW) |
+| `Flask` | `2.2.2` | `2.2.5` | 1 HIGH (CVE-2023-30861) |
+
+Dettes restantes :
+
+| ID | Dépendance | Version actuelle → visée | CVE | Risque | Motif du blocage | Statut |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| DETTE-001 | `Werkzeug` (via Flask) | `2.2.3` → `3.0.3` | **CVE-2024-34069** (HIGH) | Exécution de code via le débogueur Werkzeug | `connexion==2.14.2` impose `werkzeug<2.3` et `flask<2.3` ; la correction exige la migration vers Connexion 3 (refonte de `config.py`, `app.py` et du `CMD` Docker) | Accepté, exception dans [.trivyignore](.trivyignore) jusqu'au **2027-03-08** |
+| DETTE-002 | `Werkzeug` (via Flask) | `2.2.3` → `3.1.9` | CVE-2023-46136, CVE-2024-49766, CVE-2024-49767, CVE-2025-66221, CVE-2026-21860, CVE-2026-27199, CVE-2026-102598 (MEDIUM) | Déni de service ; `safe_join` contournable sous Windows | Même motif que DETTE-001 | Accepté, non bloquant (MEDIUM), reste visible dans les rapports |
+| DETTE-003 | `Flask` | `2.2.5` → `3.1.3` | CVE-2026-27205 (LOW) | Fuite d'information via un cache de session | Même motif que DETTE-001 | Accepté, non bloquant (LOW) |
+
+**Atténuation de DETTE-001** : l'image Docker lance Gunicorn, qui n'exécute jamais `app.run(debug=True)`. Le débogueur Werkzeug n'est donc jamais actif dans le conteneur. Le risque subsiste uniquement si l'application est lancée hors Docker avec `python app.py`.
+
+**Sortie de la dette** : migrer vers Connexion 3 (PR Dependabot `connexion-3.3.0`), ce qui débloque Flask 3 et Werkzeug 3 et solde les trois entrées. À réévaluer au plus tard à l'expiration de l'exception : passé cette date, Trivy bloque à nouveau la CI.
+
+---
+
+## 3. CI de sécurité (GitHub Actions)
+
+Le workflow [sec_ci.yml](.github/workflows/sec_ci.yml) analyse automatiquement chaque pull request vers `main` et chaque push sur `main`, sur les runners auto-hébergés d'Epitech. Documentation détaillée : [docs/automation/sec_ci.md](docs/automation/sec_ci.md).
+
+### 3.1 Détection de secrets, SAST et SCA
+
+#### Objectif
+
+Contrôler côté serveur, indépendamment des postes des collaborateurs :
+
+- qu'aucun secret n'est présent dans l'historique Git ;
+- les failles du code source (injection SQL, mode debug, mots de passe en clair...) ;
+- les dépendances vulnérables, les erreurs de configuration et l'image Docker.
+
+#### Méthode et outil
+
+- **Configuration** : [sec_ci.yml](.github/workflows/sec_ci.yml), qui appelle [trivy_scan.yml](.github/workflows/trivy_scan.yml) (voir [trivy_scan.md](docs/automation/trivy_scan.md))
+- **Déclenchement** : pull request vers `main`, push sur `main`, lancement manuel
+
+| Analyse | Outil | Périmètre | Politique |
+| :--- | :--- | :--- | :--- |
+| Secrets | Gitleaks `8.30.1` | Tout l'historique Git | **Bloquant** |
+| SAST | Semgrep `1.188.0` (`p/default`, `p/python`, [.semgrep/vampi-rules.yml](.semgrep/vampi-rules.yml)) | Code source | Signalé, non bloquant |
+| SCA | Trivy `0.77.0` | Dépôt (`vuln`, `secret`, `misconfig`) et image Docker | **Bloquant** sur les vulnérabilités CRITICAL et HIGH ayant un correctif ; le reste est signalé |
+
+- **Résultats** : tableau des vulnérabilités par sévérité dans le résumé de chaque exécution ; rapports JSON, SARIF et texte en artifacts (7 jours).
+- **Sécurité du workflow** : aucune permission par défaut (`contents: read` par job), actions épinglées par SHA complet, Gitleaks vérifié par SHA-256, Trivy à version fixe, aucun secret utilisé, `persist-credentials: false`.
+- **Faux positifs** : [.gitleaksignore](.gitleaksignore), [.trivyignore](.trivyignore), commentaire `# nosemgrep`, toujours avec une justification validée en PR.
+
+#### Limites
+
+- **Le code source n'est pas bloqué.** Les failles de VAmPI relevées par Semgrep sont volontaires : elles sont mesurées, pas bloquées.
+- **Les vulnérabilités sans correctif ne bloquent pas.** Une CVE CRITICAL ou HIGH sans version corrigée publiée passe la gate de Trivy ; elle reste visible dans les rapports.
+- **Les exceptions désactivent le blocage.** Une CVE inscrite dans `.trivyignore` ne bloque plus ; chaque exception doit avoir une date d'expiration et une entrée dans le registre (section 2.3).
+- **Runners auto-hébergés non maîtrisés.** Leur configuration et leur isolation ne sont pas contrôlées par l'équipe ; prérequis supposés : Linux x86_64, `curl`, `sha256sum`, Docker, `jq`, accès réseau.
+- **Analyse statique uniquement.** La BOLA, le mass assignment ou l'absence de limitation de débit dépendent de la logique métier et ne sont pas détectés.
+- **Résultats variables.** Les règles Semgrep et la base de Trivy sont téléchargées à chaque exécution : les résultats peuvent évoluer sans modification du code.
+- **Couverture SCA du dépôt partielle.** `requirements.txt` ne liste que les dépendances directes ; les dépendances transitives ne sont vues que par le scan de l'image Docker.

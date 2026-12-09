@@ -13,3 +13,12 @@
 # Faux positif : paquet present mais fonction vulnerable jamais appelee.
 # Auteur : prenom / date : AAAA-MM-JJ / PR : #12
 # CVE-2099-0001 exp:2027-03-31
+# --- Dettes de securite (issue #14) : registre dans SECURITY.md, section 2.3 ---
+#
+# DETTE-001 - Werkzeug 2.2.3 (dependance de Flask), corrige en 3.0.3.
+# Risque : execution de code via le debogueur Werkzeug (console interactive).
+# Motif : connexion==2.14.2 impose werkzeug<2.3 ; la correction exige la
+#         migration vers Connexion 3 (refonte de config.py, app.py et du CMD Docker).
+# Attenuation : l'image lance Gunicorn, qui n'active jamais le debogueur.
+# Auteur : Erwann / date : 2026-12-08 / PR : #14 (valide en equipe)
+CVE-2024-34069 exp:2027-03-08

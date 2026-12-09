@@ -1,4 +1,6 @@
 version: 2
+env:
+  SARIF_UPLOAD_REPO: Marv35/Prive-B-DEV-500-REN-5-1-safeops-3
 updates:
   # Dépendances Python (requirements.txt)
   - package-ecosystem: "pip"

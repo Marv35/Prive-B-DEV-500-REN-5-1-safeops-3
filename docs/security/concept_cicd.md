@@ -7,7 +7,7 @@
 > **Comment lire cette fiche**
 > - On explique chaque notion avec un exemple pris dans **notre** dépôt.
 > - On dit **pourquoi** on a fait chaque choix, pas seulement lequel.
-> - Elle complète [SECURITY.md](../SECURITY.md) (nos mécanismes et leurs limites) et [automatisation_securite.md](automatisation_securite.md) (le workflow Trivy) **A CORRIGER ET ADAPTER AVEC NOS NOUVELLE DOC**.
+> - Elle complète [SECURITY.md](../../SECURITY.md) (nos mécanismes et leurs limites) et [trivy_scan.md](../automation/trivy_scan.md) (le workflow Trivy) **A CORRIGER ET ADAPTER AVEC NOS NOUVELLE DOC**.
 
 ## Sommaire
 
@@ -457,11 +457,11 @@ Un SBOM est l'inventaire des composants d'une image : quand une CVE est publiée
 |---|---|
 | Cahier des charges | `CahierdesCharges_SafeOps_V3` |
 | Règles Git | [CONTRIBUTING.md](../../CONTRIBUTING.md) |
-| Mécanismes de sécurité et limites | [SECURITY.md](../SECURITY.md) |
-| Workflow Trivy | [automatisation_securite.md](automatisation_securite.md) |
-| Premier scan Trivy | [inspection_initial_scan_of_Trivy.md](inspection_initial_scan_of_Trivy.md) |
+| Mécanismes de sécurité et limites | [SECURITY.md](../../SECURITY.md) |
+| Workflow Trivy | [trivy_scan.md](../automation/trivy_scan.md) |
+| Premier scan Trivy | [trivy_scan_initial.md](../inspection/trivy_scan_initial.md) |
 | Dockerfile durci | [dockerfile_securise.md](../collaboration/dockerfile_securise.md) |
-| Pre-commit | [pre-commit_check.md](../contribution/pre-commit_check.md) |
+| Pre-commit | [pre_commit_validation.md](../contribution/pre_commit_validation.md) |
 | Stack technique de VAmPI | [technical_stack.md](../inspection/technical_stack.md) |
 
 ### B. Fichiers de sécurité du dépôt
@@ -483,6 +483,6 @@ Un SBOM est l'inventaire des composants d'une image : quand une CVE est publiée
 └── docs/
     ├── SECURITY.md
     └── security/
-        ├── automatisation_securite.md
+        ├── trivy_scan.md
         └── concepts_cicd.md         cette fiche
 ```

@@ -1,14 +1,8 @@
 version: 2
-env:
-  SARIF_UPLOAD_REPO: Marv35/Prive-B-DEV-500-REN-5-1-safeops-3
 updates:
   # Dépendances Python (requirements.txt)
   - package-ecosystem: "pip"
     directory: "/"
-    reviewers:
-      - "arsicbt"
-      - "Marv35"
-      - "ErwannJouet"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -22,12 +16,8 @@ updates:
       default-days: 7
 
   # Actions GitHub épinglées par SHA (met à jour hash + commentaire de version)
-  - package-ecosystem: "github-actions" 
+  - package-ecosystem: "github-actions"
     directory: "/"
-    reviewers:
-      - "arsicbt"
-      - "Marv35"
-      - "ErwannJouet"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -36,19 +26,19 @@ updates:
     labels: ["dependencies", "github-actions"]
     commit-message:
       prefix: "ci(deps)"
+    cooldown:
+      default-days: 7
 
   # Image de base Docker
   - package-ecosystem: "docker"
     directory: "/"
-    reviewers:
-      - "arsicbt"
-      - "Marv35"
-      - "ErwannJouet"
     schedule:
       interval: "weekly"
-      day: "tuesday"
+      day: "monday"
       time: "06:00"
       timezone: "Europe/Paris"
     labels: ["dependencies", "docker"]
     commit-message:
       prefix: "build(deps)"
+    cooldown:
+      default-days: 7

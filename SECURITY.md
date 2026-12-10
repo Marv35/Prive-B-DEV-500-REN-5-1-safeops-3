@@ -2,7 +2,7 @@
 
 Ce document recense les **mécanismes de sécurité réellement en place** dans ce dépôt : outils, contrôles automatiques, configurations et corrections du code.
 
-Il ne liste pas les vulnérabilités de VAmPI. Leur inventaire se trouve dans le [README](../README.md) et dans le dossier [docs/](.).
+Il ne liste pas les vulnérabilités de VAmPI. Leur inventaire se trouve dans le [README](README.md) et dans le dossier [docs/](docs).
 
 ---
 
@@ -29,7 +29,7 @@ Chaque mécanisme a sa propre section, avec **trois rubriques obligatoires** :
 ### Règles
 
 - **Ne documentez que ce qui existe** dans le dépôt, pas ce qui est prévu.
-- **Indiquez le fichier de configuration** concerné, avec un lien (par exemple [.pre-commit-config.yaml](../.pre-commit-config.yaml)).
+- **Indiquez le fichier de configuration** concerné, avec un lien (par exemple [.pre-commit-config.yaml](.pre-commit-config.yaml)).
 - **Soyez précis et honnêtes sur les limites.** Un mécanisme sans limite identifiée est un mécanisme mal compris.
 - **Si un mécanisme est retiré**, supprimez sa section.
 
@@ -57,7 +57,7 @@ Chaque mécanisme a sa propre section, avec **trois rubriques obligatoires** :
 
 Des hooks [pre-commit](https://pre-commit.com) s'exécutent automatiquement à chaque `git commit`. Si l'un d'eux échoue, le commit est refusé.
 
-- **Configuration** : [.pre-commit-config.yaml](../.pre-commit-config.yaml)
+- **Configuration** : [.pre-commit-config.yaml](.pre-commit-config.yaml)
 - **Installation** (une fois par clone) :
 
   **Linux / macOS**
@@ -104,7 +104,7 @@ Empêcher qu'un secret (mot de passe, token, clé d'API, clé privée) soit comm
 
 #### Objectif
 
-Obliger chaque modification à passer par une branche dédiée puis par une pull request relue, comme l'exige le [CONTRIBUTING.md](../CONTRIBUTING.md). Aucun changement, y compris un changement qui affaiblirait la sécurité, ne doit arriver sur `main` sans relecture.
+Obliger chaque modification à passer par une branche dédiée puis par une pull request relue, comme l'exige le [CONTRIBUTING.md](CONTRIBUTING.md). Aucun changement, y compris un changement qui affaiblirait la sécurité, ne doit arriver sur `main` sans relecture.
 
 #### Méthode et outil
 
@@ -140,7 +140,7 @@ Hooks de [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) `v6.
 ### 1.4 Limites communes à tous les hooks
 
 - **L'activation n'est pas automatique.** Les hooks ne s'exécutent que si chaque collaborateur a lancé `pre-commit install` dans son clone. Rien ne le vérifie.
-- **Ils sont contournables.** `git commit --no-verify` ignore tous les hooks. Le [CONTRIBUTING.md](../CONTRIBUTING.md) l'interdit sans justification, mais rien ne l'empêche techniquement.
+- **Ils sont contournables.** `git commit --no-verify` ignore tous les hooks. Le [CONTRIBUTING.md](CONTRIBUTING.md) l'interdit sans justification, mais rien ne l'empêche techniquement.
 - **Le contrôle côté serveur est partiel.** La CI de sécurité (section 3) relance la détection de secrets (Gitleaks) sur tout l'historique à chaque pull request. Les autres hooks (YAML/JSON, conflits de fusion, `no-commit-to-branch`) ne sont pas rejoués côté serveur.
 - **Les dépendances externes ne sont pas contrôlées.** Les hooks sont téléchargés depuis GitHub à la version épinglée par un tag (`rev`). Un tag peut être déplacé par le mainteneur du dépôt distant ; seul un épinglage par hash de commit l'empêcherait.
 
@@ -148,12 +148,11 @@ Hooks de [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) `v6.
 
 ## 2. Mises à jour automatiques des dépendances (Dependabot)
 
-[Dependabot](https://docs.github.com/en/code-security/dependabot/dependabot-version-updates) ouvre automatiquement une pull request quand une version plus récente d'une dépendance existe. Chaque PR suit les règles du [CONTRIBUTING.md](../../CONTRIBUTING.md) : relue par un autre membre de l'équipe avant fusion, aucune fusion automatique.
+[Dependabot](https://docs.github.com/en/code-security/dependabot/dependabot-version-updates) ouvre automatiquement une pull request quand une version plus récente d'une dépendance existe. Chaque PR suit les règles du [CONTRIBUTING.md](CONTRIBUTING.md) : relue par un autre membre de l'équipe avant fusion, aucune fusion automatique.
 
-- **Configuration** : [.github/dependabot.yml](../../.github/dependabot.yml)
-- **Documentation détaillée** : [DEPENDABOT.md](../DEPENDABOT.md)
+- **Configuration** : [.github/dependabot.yml](.github/dependabot.yml)
 
-Les limites communes à tous les mécanismes sont regroupées en [2.3](#23-limites-communes-à-dependabot).
+Les limites sont décrites dans chaque sous-section ([2.1](#21-mises-à-jour-de-versions-pip-github-actions-docker), [2.2](#22-mises-à-jour-bloquantes-et-dettes-de-sécurité)).
 
 ### 2.1 Mises à jour de versions (pip, GitHub Actions, Docker)
 
@@ -169,9 +168,9 @@ Réduire le temps pendant lequel le projet utilise une dépendance vulnérable o
 
 | Écosystème | Fichier surveillé | Préfixe de commit |
 | --- | --- | --- |
-| `pip` | [requirements.txt](../../requirements.txt) | `chore(deps)` |
-| `github-actions` | [.github/workflows/](../../.github/workflows/) | `ci(deps)` |
-| `docker` | [Dockerfile](../../Dockerfile) | `build(deps)` |
+| `pip` | [requirements.txt](requirements.txt) | `chore(deps)` |
+| `github-actions` | [.github/workflows/](.github/workflows/) | `ci(deps)` |
+| `docker` | [Dockerfile](Dockerfile) | `build(deps)` |
 
 - **Délai de carence** : pour `pip`, une version publiée depuis moins de 7 jours n'est pas proposée (`cooldown`), afin de laisser le temps de repérer une version défectueuse ou malveillante.
 - **Image Docker** : le tag et le digest sont écrits directement dans chaque `FROM` du Dockerfile, car Dependabot ne résout pas les variables `ARG`.
@@ -182,7 +181,7 @@ Réduire le temps pendant lequel le projet utilise une dépendance vulnérable o
 - **Seules les versions sont proposées.** Dependabot ne dit pas si la nouvelle version est exempte de vulnérabilités : c'est le rôle du scan Trivy.
 - **Les dépendances non épinglées sont ignorées.** Une ligne de `requirements.txt` sans version exacte (`swagger-ui-bundle`, `pre-commit`) ne reçoit aucune PR.
 - **Les dépendances indirectes ne sont pas suivies.** Un paquet installé par un autre (par exemple `Werkzeug`, tiré par Flask) n'a pas de PR dédiée.
-- **Les hooks pre-commit ne sont pas couverts.** Les versions (`rev`) de [.pre-commit-config.yaml](../../.pre-commit-config.yaml) se mettent à jour à la main.
+- **Les hooks pre-commit ne sont pas couverts.** Les versions (`rev`) de [.pre-commit-config.yaml](.pre-commit-config.yaml) se mettent à jour à la main.
 - **L'image Docker est écrite deux fois** (étape `builder` et étape finale) : une PR qui ne modifie qu'une des deux lignes doit être refusée.
 
 ### 2.2 Mises à jour bloquantes et dettes de sécurité
@@ -199,7 +198,7 @@ Une mise à jour peut casser VAmPI, dont le code n'est pas réécrit. Le blocage
   3. l'adaptation sort du périmètre : la PR n'est pas fusionnée, une dette est inscrite dans le registre ci-dessous, puis la PR est fermée avec un lien vers cette entrée.
 - **Informations obligatoires** : dépendance, versions actuelle et visée, CVE, risque, motif du blocage, statut.
 
-Les dépendances à surveiller en priorité, relevées dans le [rapport Trivy](../../reports/trivy/trivy-2026-12-03_0028.txt), sont `PyJWT` (`2.6.0`), `Flask` (`2.2.2`) et `Werkzeug` (`2.2.3`). Elles ne sont ajoutées au registre qu'une fois la mise à jour testée et refusée avec un motif factuel.
+Les dépendances à surveiller en priorité, relevées dans le [rapport Trivy](reports/trivy/trivy-2026-12-03_0028.txt), sont `PyJWT` (`2.6.0`), `Flask` (`2.2.2`) et `Werkzeug` (`2.2.3`). Elles ne sont ajoutées au registre qu'une fois la mise à jour testée et refusée avec un motif factuel.
 
 #### Limites
 
@@ -219,7 +218,7 @@ Dettes restantes :
 
 | ID | Dépendance | Version actuelle → visée | CVE | Risque | Motif du blocage | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| DETTE-001 | `Werkzeug` (via Flask) | `2.2.3` → `3.0.3` | **CVE-2024-34069** (HIGH) | Exécution de code via le débogueur Werkzeug | `connexion==2.14.2` impose `werkzeug<2.3` et `flask<2.3` ; la correction exige la migration vers Connexion 3 (refonte de `config.py`, `app.py` et du `CMD` Docker) | Accepté, exception dans [.trivyignore](../.trivyignore) jusqu'au **2027-03-08** |
+| DETTE-001 | `Werkzeug` (via Flask) | `2.2.3` → `3.0.3` | **CVE-2024-34069** (HIGH) | Exécution de code via le débogueur Werkzeug | `connexion==2.14.2` impose `werkzeug<2.3` et `flask<2.3` ; la correction exige la migration vers Connexion 3 (refonte de `config.py`, `app.py` et du `CMD` Docker) | Accepté, exception dans [.trivyignore](.trivyignore) jusqu'au **2027-03-08** |
 | DETTE-002 | `Werkzeug` (via Flask) | `2.2.3` → `3.1.9` | CVE-2023-46136, CVE-2024-49766, CVE-2024-49767, CVE-2025-66221, CVE-2026-21860, CVE-2026-27199, CVE-2026-102598 (MEDIUM) | Déni de service ; `safe_join` contournable sous Windows | Même motif que DETTE-001 | Accepté, non bloquant (MEDIUM), reste visible dans les rapports |
 | DETTE-003 | `Flask` | `2.2.5` → `3.1.3` | CVE-2026-27205 (LOW) | Fuite d'information via un cache de session | Même motif que DETTE-001 | Accepté, non bloquant (LOW) |
 
@@ -231,7 +230,7 @@ Dettes restantes :
 
 ## 3. CI de sécurité (GitHub Actions)
 
-Le workflow [sec_ci.yml](../.github/workflows/sec_ci.yml) analyse automatiquement chaque pull request vers `main` et chaque push sur `main`, sur les runners auto-hébergés d'Epitech. Documentation détaillée : [docs/automation/sec_ci.md](automation/sec_ci.md).
+Le workflow [sec_ci.yml](.github/workflows/sec_ci.yml) analyse automatiquement chaque pull request vers `main` et chaque push sur `main`, sur les runners auto-hébergés d'Epitech. Documentation détaillée : [docs/automation/sec_ci.md](docs/automation/sec_ci.md).
 
 ### 3.1 Détection de secrets, SAST et SCA
 
@@ -245,18 +244,18 @@ Contrôler côté serveur, indépendamment des postes des collaborateurs :
 
 #### Méthode et outil
 
-- **Configuration** : [sec_ci.yml](../.github/workflows/sec_ci.yml), qui appelle [trivy_scan.yml](../.github/workflows/trivy_scan.yml) (voir [automatisation_securite.md](security/automatisation_securite.md))
+- **Configuration** : [sec_ci.yml](.github/workflows/sec_ci.yml), qui appelle [trivy_scan.yml](.github/workflows/trivy_scan.yml) (voir [trivy_scan.md](docs/automation/trivy_scan.md))
 - **Déclenchement** : pull request vers `main`, push sur `main`, lancement manuel
 
 | Analyse | Outil | Périmètre | Politique |
 | :--- | :--- | :--- | :--- |
 | Secrets | Gitleaks `8.30.1` | Tout l'historique Git | **Bloquant** |
-| SAST | Semgrep `1.188.0` (`p/default`, `p/python`, [.semgrep/vampi-rules.yml](../.semgrep/vampi-rules.yml)) | Code source | Signalé, non bloquant |
+| SAST | Semgrep `1.188.0` (`p/default`, `p/python`, [.semgrep/vampi-rules.yml](.semgrep/vampi-rules.yml)) | Code source | Signalé, non bloquant |
 | SCA | Trivy `0.77.0` | Dépôt (`vuln`, `secret`, `misconfig`) et image Docker | **Bloquant** sur les vulnérabilités CRITICAL et HIGH ayant un correctif ; le reste est signalé |
 
 - **Résultats** : tableau des vulnérabilités par sévérité dans le résumé de chaque exécution ; rapports JSON, SARIF et texte en artifacts (7 jours).
 - **Sécurité du workflow** : aucune permission par défaut (`contents: read` par job), actions épinglées par SHA complet, Gitleaks vérifié par SHA-256, Trivy à version fixe, aucun secret utilisé, `persist-credentials: false`.
-- **Faux positifs** : [.gitleaksignore](../.gitleaksignore), [.trivyignore](../.trivyignore), commentaire `# nosemgrep`, toujours avec une justification validée en PR.
+- **Faux positifs** : [.gitleaksignore](.gitleaksignore), [.trivyignore](.trivyignore), commentaire `# nosemgrep`, toujours avec une justification validée en PR.
 
 #### Limites
 

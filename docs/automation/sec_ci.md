@@ -12,7 +12,7 @@ Ce document décrit le workflow de sécurité exécuté par GitHub Actions sur l
 | **Déclencheurs** | Pull request vers `main`, push sur `main`, lancement manuel (`workflow_dispatch`) |
 | **Runner** | `self-hosted` sur le dépôt Epitech (runners Epitech, Linux x86_64) ; `ubuntu-latest` sur le dépôt miroir de l'issue #30, qui n'a pas de runner auto-hébergé |
 | **Durée maximale** | 10 à 15 minutes par job (`timeout-minutes`) |
-| **Workflow réutilisé** | [trivy_scan.yml](../../.github/workflows/trivy_scan.yml) (issue #9), appelé par le job `sca` — voir [automatisation_securite.md](../security/automatisation_securite.md) |
+| **Workflow réutilisé** | [trivy_scan.yml](../../.github/workflows/trivy_scan.yml) (issue #9), appelé par le job `sca` — voir [trivy_scan.md](trivy_scan.md) |
 
 ```text
  ┌────────────────────┐  ┌─────────────────┐  ┌─────────────────┐
@@ -270,7 +270,7 @@ Après l'issue #14 (PyJWT `2.15.1`, Flask `2.2.5`, dette DETTE-001 acceptée dan
 | SCA — dépendances (Trivy) | 0 | 0 | 0 | 1 | 1 |
 | Image Docker (Trivy) | 0 | 0 | 7 | 1 | 8 |
 
-Les vulnérabilités restantes (Werkzeug et Flask) sont bloquées par `connexion==2.14.2` et inscrites au registre des dettes de [SECURITY.md](../SECURITY.md) (section 2.3). Les autres lignes sont inchangées.
+Les vulnérabilités restantes (Werkzeug et Flask) sont bloquées par `connexion==2.14.2` et inscrites au registre des dettes de [SECURITY.md](../../SECURITY.md) (section 2.3). Les autres lignes sont inchangées.
 
 Le secret relevé par Trivy est le même JWT d'exemple que celui ignoré par Gitleaks (voir section 5). Trivy le classe en MEDIUM et ne bloque pas.
 
@@ -284,7 +284,7 @@ Le secret relevé par Trivy est le même JWT d'exemple que celui ignoré par Git
 | Semgrep | Commentaire `# nosemgrep: <règle>` sur la ligne concernée | Justification obligatoire dans la PR |
 | Trivy | [.trivyignore](../../.trivyignore) (issue #9) | Un identifiant par ligne, avec justification, auteur, date, PR et date d'expiration (`exp:`) |
 
-Le même fichier `.trivyignore` sert aussi aux **dettes de sécurité** (issue #14) : une vraie vulnérabilité, impossible à corriger sans casser l'application, acceptée temporairement. Ce n'est pas un faux positif : chaque dette a une entrée dans le registre de [SECURITY.md](../SECURITY.md) (section 2.3) et une date d'expiration, après laquelle la gate bloque de nouveau. Dette actuelle : **CVE-2024-34069** (Werkzeug, DETTE-001), jusqu'au 2027-03-08.
+Le même fichier `.trivyignore` sert aussi aux **dettes de sécurité** (issue #14) : une vraie vulnérabilité, impossible à corriger sans casser l'application, acceptée temporairement. Ce n'est pas un faux positif : chaque dette a une entrée dans le registre de [SECURITY.md](../../SECURITY.md) (section 2.3) et une date d'expiration, après laquelle la gate bloque de nouveau. Dette actuelle : **CVE-2024-34069** (Werkzeug, DETTE-001), jusqu'au 2027-03-08.
 
 ### Exception actuelle : le JWT d'exemple d'`openapi3.yml`
 

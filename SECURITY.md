@@ -96,7 +96,7 @@ Empêcher qu'un secret (mot de passe, token, clé d'API, clé privée) soit comm
 
 #### Limites
 
-- **L'historique n'est pas analysé.** Seuls les nouveaux changements sont contrôlés. Un scan complet (`gitleaks detect --source .`) relève déjà un token JWT d'exemple dans [openapi3.yml](../openapi_specs/openapi3.yml). Il est antérieur au hook et reste à qualifier : vrai secret ou faux positif.
+- **L'historique n'est pas analysé.** Seuls les nouveaux changements sont contrôlés. Un scan complet (`gitleaks detect --source .`) relève déjà un token JWT d'exemple dans [openapi3.yml](openapi_specs/openapi3.yml). Il est antérieur au hook et reste à qualifier : vrai secret ou faux positif.
 - **Les secrets faibles ne sont pas détectés.** La clé de signature des JWT de l'instance vulnérable, `SECRET_KEY = 'random'` dans [config.py](config.py), passe sans alerte : elle est trop courte et pas assez aléatoire pour les règles de gitleaks. C'est pourtant une vulnérabilité réelle, car elle permet de forger des tokens. Elle est conservée volontairement pour l'instance de démonstration (`vulnerable=1`) ; l'instance sécurisée utilise une clé externe (voir [4.1](#41-clé-de-signature-des-jwt)).
 - **Faux positifs possibles** : une valeur d'exemple ou de test peut bloquer un commit. Toute exception (fichier `.gitleaksignore` ou commentaire `gitleaks:allow`) doit être justifiée dans la pull request.
 

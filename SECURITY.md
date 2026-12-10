@@ -97,7 +97,7 @@ Empêcher qu'un secret (mot de passe, token, clé d'API, clé privée) soit comm
 #### Limites
 
 - **L'historique n'est pas analysé.** Seuls les nouveaux changements sont contrôlés. Un scan complet (`gitleaks detect --source .`) relève déjà un token JWT d'exemple dans [openapi3.yml](openapi_specs/openapi3.yml). Il est antérieur au hook et reste à qualifier : vrai secret ou faux positif.
-- **Les secrets faibles ne sont pas détectés.** La clé de signature des JWT, `SECRET_KEY = 'random'` dans [config.py](config.py), passe sans alerte : elle est trop courte et pas assez aléatoire pour les règles de gitleaks. C'est pourtant une vulnérabilité réelle, car elle permet de forger des tokens.
+- **Les secrets faibles ne sont pas détectés.** La clé de signature des JWT de l'instance vulnérable, `SECRET_KEY = 'random'` dans [config.py](config.py), passe sans alerte : elle est trop courte et pas assez aléatoire pour les règles de gitleaks. C'est pourtant une vulnérabilité réelle, car elle permet de forger des tokens. Elle est conservée volontairement pour l'instance de démonstration (`vulnerable=1`) ; l'instance sécurisée utilise une clé externe (voir [4.1](#41-clé-de-signature-des-jwt)).
 - **Faux positifs possibles** : une valeur d'exemple ou de test peut bloquer un commit. Toute exception (fichier `.gitleaksignore` ou commentaire `gitleaks:allow`) doit être justifiée dans la pull request.
 
 ### 1.2 Interdiction des commits directs sur `main` (no-commit-to-branch)
@@ -266,3 +266,195 @@ Contrôler côté serveur, indépendamment des postes des collaborateurs :
 - **Analyse statique uniquement.** La BOLA, le mass assignment ou l'absence de limitation de débit dépendent de la logique métier et ne sont pas détectés.
 - **Résultats variables.** Les règles Semgrep et la base de Trivy sont téléchargées à chaque exécution : les résultats peuvent évoluer sans modification du code.
 - **Couverture SCA du dépôt partielle.** `requirements.txt` ne liste que les dépendances directes ; les dépendances transitives ne sont vues que par le scan de l'image Docker.
+
+---
+
+## 4. Corrections du code de VAmPI
+
+Corrections réalisées dans le cadre de l'issue #17. Elles s'appliquent **uniquement à l'instance sécurisée** (`vulnerable=0`, port `5001`). L'instance de démonstration (`vulnerable=1`, port `5002`) garde volontairement les failles d'origine : chaque correction est placée dans une branche `if vuln:` / `else`.
+
+**Failles conservées volontairement sur l'instance sécurisée :**
+
+- `GET /users/v1` reste public : la procédure de démarrage à froid (issue C1) l'utilise pour vérifier que l'application répond (voir les limites de la section 4.2) ;
+- `GET /createdb` reste accessible sans authentification : n'importe qui peut réinitialiser la base. Sa protection dépend de l'initialisation automatique de la base prévue par l'issue C1, qui garde `/createdb` comme commande de réinitialisation dans le README ; elle sera décidée avec cette issue.
+
+### 4.1 Clé de signature des JWT
+
+#### Objectif
+
+Empêcher la falsification des jetons d'authentification. VAmPI signe ses JWT (HS256) avec la clé codée en dur `SECRET_KEY = 'random'`. Cette clé est publique (elle figure dans le code source) et triviale à deviner : n'importe qui peut forger un jeton valide au nom de n'importe quel utilisateur, administrateur compris.
+
+#### Méthode et outil
+
+- **Configuration** : [config.py](config.py), [Dockerfile](Dockerfile), [docker-compose.yaml](docker-compose.yaml), [.env.example](.env.example)
+- **Fonctionnement** (avec `vulnerable=0`) :
+  - si la variable d'environnement `JWT_SECRET_KEY` est fournie, [config.py](config.py) l'utilise. Une clé de moins de 32 caractères est refusée : l'application **ne démarre pas** ;
+  - si elle est absente, une **clé aléatoire** de 64 caractères (`secrets.token_urlsafe(48)`) est générée au démarrage et un message l'indique dans les logs. Aucune clé n'est donc jamais écrite dans le dépôt, et `docker compose up` fonctionne sans configuration ;
+  - Gunicorn tourne avec **un seul processus** (`--workers 1 --threads 4`, voir 4.5) et `--preload` ([Dockerfile](Dockerfile)) : la clé générée est la même pour toutes les requêtes. Avec plusieurs processus sans `--preload`, chacun générerait sa propre clé, et un jeton émis par l'un serait refusé par l'autre ;
+  - [docker-compose.yaml](docker-compose.yaml) transmet `JWT_SECRET_KEY` si elle est définie dans un fichier `.env` local (**exclu de Git** par le [.gitignore](.gitignore)) ou dans l'environnement.
+- **Avec `vulnerable=1`**, la clé `'random'` est conservée, marquée `# nosemgrep` avec sa justification.
+- **Utilisation** :
+  - par défaut : `docker compose up -d --build`, rien à configurer ;
+  - pour une clé stable entre les redémarrages (facultatif) :
+
+    ```sh
+    cp .env.example .env
+    python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # génère une clé
+    # coller la valeur générée après JWT_SECRET_KEY= dans .env
+    docker compose up -d --build
+    ```
+
+- **Vérification** :
+
+  | Test | Résultat attendu |
+  | :--- | :--- |
+  | Jeton administrateur forgé avec la clé `'random'`, envoyé à l'instance sécurisée (`5001`) | `401` : jeton rejeté |
+  | Même jeton envoyé à l'instance vulnérable (`5002`) | `200` : accès administrateur (démonstration de la faille) |
+  | Démarrage avec `vulnerable=0` et une clé de moins de 32 caractères | Démarrage refusé, message explicite |
+  | Démarrage sans `JWT_SECRET_KEY` (et `docker compose up` sans fichier `.env`) | Démarrage normal, clé aléatoire générée, message dans les logs |
+  | 20 requêtes `/me` avec le même jeton valide, sans `JWT_SECRET_KEY` | `200` à chaque fois : la clé est la même pour toutes les requêtes |
+  | Ancien jeton après un redémarrage, sans `JWT_SECRET_KEY` | `401` : la clé a changé |
+
+#### Limites
+
+- **Clé générée : jetons perdus au redémarrage.** Sans `JWT_SECRET_KEY`, chaque redémarrage du conteneur change la clé : tous les utilisateurs doivent se reconnecter. Acceptable pour ce projet ; en production, il faudrait une clé fixe fournie par un gestionnaire de secrets.
+- **Clé fournie : protégée seulement par le fichier `.env` et l'hôte.** Elle est stockée en clair sur la machine et visible dans l'environnement du conteneur (`docker inspect`). Pas de gestionnaire de secrets (Docker secrets, Vault...).
+- **Un seul processus, ou `--preload`.** Lancer l'application avec plusieurs processus sans `--preload` rendrait les jetons aléatoirement invalides quand la clé est générée.
+- **La longueur est contrôlée, pas l'aléa.** Une clé de 32 caractères prévisible (`aaaa...`) est acceptée : la génération avec `secrets.token_urlsafe` relève de la discipline de chacun.
+- **Pas de rotation.** Changer la clé invalide immédiatement tous les jetons en cours ; aucune période de transition n'est gérée.
+- **L'instance `5002` reste falsifiable**, par conception.
+- **Seule la clé est corrigée.** Les autres faiblesses liées aux jetons (absence de révocation, durée de vie configurable via `tokentimetolive`) ne sont pas traitées ici.
+
+### 4.2 Endpoint de debug `/users/v1/_debug`
+
+#### Objectif
+
+Supprimer une exposition excessive de données. `GET /users/v1/_debug` renvoie, **sans authentification**, tous les comptes avec leur **mot de passe en clair** et leur statut administrateur.
+
+#### Méthode et outil
+
+- **Configuration** : [api_views/users.py](api_views/users.py) (fonction `debug`), [openapi3.yml](openapi_specs/openapi3.yml)
+- **Fonctionnement** : avec `vulnerable=0`, l'endpoint est **désactivé** et répond `404 Not found`, comme si la route n'existait pas. Il est désactivé plutôt que réservé aux administrateurs : aucun utilisateur, même administrateur, n'a besoin des mots de passe des autres. Avec `vulnerable=1`, le comportement d'origine est conservé.
+- **Vérification** :
+
+  ```sh
+  curl -s http://127.0.0.1:5001/users/v1/_debug   # 404, aucune donnée
+  curl -s http://127.0.0.1:5002/users/v1/_debug   # 200, mots de passe en clair (démonstration)
+  ```
+
+  | Test | `5001` | `5002` |
+  | :--- | :--- | :--- |
+  | `GET /users/v1/_debug` sans jeton | `404` | `200`, mots de passe affichés |
+  | `GET /users/v1/_debug` avec un jeton valide | `404` | `200` |
+
+#### Limites
+
+- **La route reste déclarée** dans [openapi3.yml](openapi_specs/openapi3.yml) et visible dans l'interface Swagger (`/ui`) : son existence n'est pas cachée, seule sa réponse change.
+- **Les mots de passe restent stockés en clair** dans la base : la correction supprime un moyen de les lire, pas la faiblesse de stockage.
+- **`GET /users/v1` reste public sur `5001`** : il liste le nom et l'e-mail de tous les utilisateurs sans authentification. Cette exposition est conservée volontairement : la procédure de démarrage à froid (issue C1) s'appuie sur `GET /users/v1` → `200` sur les deux instances pour vérifier que l'application fonctionne.
+
+### 4.3 Stockage des mots de passe
+
+#### Objectif
+
+Ne plus stocker ni comparer les mots de passe en clair. Dans VAmPI d'origine, la colonne `password` de la base SQLite contient le mot de passe tel quel : toute fuite de la base (fichier copié, injection SQL, endpoint de debug) donne directement les mots de passe, souvent réutilisés ailleurs par les utilisateurs.
+
+#### Méthode et outil
+
+- **Configuration** : [models/user_model.py](models/user_model.py) (méthodes `hash_password` et `check_password`), [api_views/users.py](api_views/users.py) (connexion et changement de mot de passe)
+- **Outil** : `werkzeug.security` (dépendance déjà présente via Flask), algorithme **PBKDF2-SHA256** avec un sel aléatoire par mot de passe et **600 000 itérations** (recommandation OWASP ; la valeur par défaut de Werkzeug 2.2 n'est que de 260 000).
+- **Fonctionnement** : toute la logique est centralisée dans le modèle `User`, avec un seul `if vuln:` :
+  - `hash_password` calcule la valeur stockée : l'empreinte avec `vulnerable=0`, le mot de passe en clair avec `vulnerable=1` ;
+  - `check_password` vérifie un mot de passe saisi : `check_password_hash` (comparaison à temps constant) avec `vulnerable=0`, simple `==` avec `vulnerable=1` ;
+  - elles sont utilisées à l'inscription, à la création des comptes de démonstration (`/createdb`), à la connexion et au changement de mot de passe.
+- **Semgrep** : les 3 alertes `plaintext-password-comparison` de `api_views/users.py` disparaissent. La comparaison en clair conservée pour `vulnerable=1` et l'injection SQL d'origine (`get_user`) sont marquées `# nosemgrep` avec leur justification.
+- **Vérification** :
+
+  ```sh
+  # Contenu de la base pour name1
+  docker exec vampi-secure     python -c "import sqlite3; print(sqlite3.connect('/vampi/database/database.db').execute(\"select password from users where username='name1'\").fetchone())"
+  docker exec vampi-vulnerable python -c "import sqlite3; print(sqlite3.connect('/vampi/database/database.db').execute(\"select password from users where username='name1'\").fetchone())"
+  ```
+
+  | Test | `5001` | `5002` |
+  | :--- | :--- | :--- |
+  | Valeur stockée pour `name1` | `pbkdf2:sha256:600000$<sel>$<empreinte>` | `pass1` (en clair, démonstration) |
+  | Connexion avec le bon / un mauvais mot de passe | Acceptée / refusée | Acceptée / refusée |
+  | Inscription d'un nouvel utilisateur, puis connexion | OK, mot de passe stocké haché | OK, stocké en clair |
+  | Changement de mot de passe, puis connexion avec l'ancien / le nouveau | Refusée / acceptée, nouveau mot de passe haché | Refusée / acceptée |
+
+#### Limites
+
+- **Pas de migration des bases existantes.** Une base créée avant la correction contient des mots de passe en clair, qui ne correspondent plus à aucune empreinte : la connexion échoue jusqu'au prochain `/createdb`. Sans volume Docker, la base est de toute façon recréée avec le conteneur.
+- **Coût de calcul.** Chaque connexion prend environ 0,3 s de calcul : c'est voulu (une attaque par force brute est ralentie d'autant), mais cela rend aussi le serveur plus sensible à un afflux de tentatives de connexion, en l'absence de limitation de débit.
+- **Énumération par le temps de réponse.** Pour un nom d'utilisateur inexistant, aucune empreinte n'est calculée : la réponse est plus rapide que pour un compte existant, ce qui permet de deviner les comptes valides malgré le message d'erreur générique.
+- **Aucune politique de mot de passe.** La longueur et la complexité ne sont pas vérifiées : `pass1` reste accepté.
+- **PBKDF2 plutôt qu'Argon2 ou scrypt**, plus résistants aux attaques sur GPU. PBKDF2 a été retenu parce qu'il est fourni par Werkzeug sans nouvelle dépendance.
+
+### 4.4 Mode debug de Flask (`python app.py`)
+
+#### Objectif
+
+Ne pas exposer le débogueur Werkzeug. Lancé directement avec `python app.py`, VAmPI démarre Flask avec `debug=True` sur `0.0.0.0` : à chaque erreur 500, la page renvoyée contient la trace complète, le code source et une **console Python interactive** protégée par un simple PIN, accessible depuis tout le réseau.
+
+#### Méthode et outil
+
+- **Configuration** : [app.py](app.py)
+- **Fonctionnement** : avec `vulnerable=0`, le débogueur est **désactivé par défaut** et le serveur n'écoute que sur la boucle locale (`127.0.0.1`). Pour le développement, il peut être activé explicitement avec `FLASK_DEBUG=1`, et l'adresse changée avec `FLASK_RUN_HOST`. Avec `vulnerable=1`, l'appel d'origine est conservé et marqué `# nosemgrep`.
+- **Dans Docker**, ce code n'est jamais exécuté : l'image lance Gunicorn (voir [docs/collaboration/dockerfile_securise.md](docs/collaboration/dockerfile_securise.md), section 5). La correction concerne donc les lancements hors Docker.
+- **Semgrep** : les alertes `web-app-run-debug-enabled` et `web-app-run-all-interfaces` disparaissent.
+- **Vérification** : `python app.py` lancé dans chaque mode, puis `GET /books/v1` avant `/createdb` pour provoquer une erreur 500.
+
+  | Test | `vulnerable=0` | `vulnerable=1` |
+  | :--- | :--- | :--- |
+  | Log de démarrage | `Debug mode: off`, `Running on http://127.0.0.1:5000` | `Debug mode: on`, `Running on all addresses (0.0.0.0)` |
+  | Erreur 500 depuis la machine elle-même | Page d'erreur simple, sans débogueur | Page du débogueur Werkzeug |
+  | Accès depuis une autre adresse IP | Connexion refusée | Page du débogueur Werkzeug |
+
+#### Limites
+
+- **`FLASK_DEBUG=1` réactive le débogueur** : c'est un choix explicite du développeur, qui ne doit jamais être fait sur une instance accessible par d'autres.
+- **Serveur de développement.** Même sans débogueur, `python app.py` utilise le serveur intégré de Flask, qui n'est pas conçu pour la production. Seule l'image Docker (Gunicorn) doit être exposée.
+- **`vulnerable` vaut `1` par défaut dans `app.py`** : `python app.py` sans variable d'environnement démarre en mode vulnérable, avec le débogueur. Il faut lancer `vulnerable=0 python app.py` pour l'instance sécurisée. Ce choix par défaut vient de VAmPI et n'a pas été modifié (l'image Docker, elle, est en `vulnerable=0` par défaut).
+
+### 4.5 Limitation des tentatives de connexion
+
+#### Objectif
+
+Freiner les attaques par force brute sur `POST /users/v1/login`. Dans VAmPI d'origine, rien ne limite le nombre d'essais : un attaquant peut tester une liste de mots de passe sur un compte, ou un mot de passe courant sur tous les comptes, aussi vite que le serveur répond.
+
+#### Méthode et outil
+
+- **Configuration** : [config.py](config.py) (création du limiteur et format de la réponse `429`), [api_views/users.py](api_views/users.py) (limites sur `login_user`), [Dockerfile](Dockerfile), [requirements.txt](requirements.txt)
+- **Outil** : [Flask-Limiter](https://flask-limiter.readthedocs.io) `4.1.1`, épinglé. Installé avec Flask `2.2.5` sans changer aucune autre version ; le scan Trivy de l'image ne relève aucune vulnérabilité dans ses dépendances (`limits`, `deprecated`, `wrapt`, `ordered-set`).
+- **Fonctionnement** : deux limites cumulées sur la connexion, actives seulement avec `vulnerable=0` (`RATELIMIT_ENABLED`) :
+  - **10 tentatives par minute et par adresse IP** : freine un attaquant qui essaie beaucoup de comptes ;
+  - **5 tentatives par minute et par compte visé**, quelle que soit l'adresse IP : protège un compte précis, même contre une attaque répartie sur plusieurs adresses.
+
+  Au-delà, la réponse est `429 Too Many Requests`, au format des autres erreurs de VAmPI (`{"status": "fail", "message": ...}`), avec les en-têtes `Retry-After` et `X-RateLimit-*`.
+- **Un seul processus Gunicorn** (`--workers 1 --threads 4`) : les compteurs sont gardés en mémoire. Avec 2 processus, chacun tenait ses propres compteurs, et les tests montraient un blocage après 8 tentatives au lieu de 5. Les 4 threads permettent toujours de traiter 4 requêtes en parallèle.
+- **Semgrep** : la fonction qui calcule la clé « par compte » lit la requête et renvoie une chaîne ; la règle `directly-returned-format-string` la prend pour une route. C'est un faux positif (la valeur n'est jamais renvoyée au client), marqué `# nosemgrep` avec sa justification.
+- **Vérification** :
+
+  ```sh
+  for i in $(seq 7); do
+    curl -s -o /dev/null -w "%{http_code} " -H 'Content-Type: application/json' \
+      -d '{"username":"name1","password":"bad"}' http://127.0.0.1:5001/users/v1/login
+  done   # 5001 : 200 200 200 200 200 429 429  (5002 : toujours 200)
+  ```
+
+  | Test | `5001` | `5002` |
+  | :--- | :--- | :--- |
+  | 10 mauvais mots de passe sur `name2` | `200` × 5, puis `429` | `200` × 10 |
+  | Bon mot de passe sur un compte bloqué | `429` jusqu'à la fin de la minute | `200` |
+  | Connexion à un autre compte pendant le blocage | `200` | `200` |
+  | 8 comptes différents depuis la même adresse, après 6 essais | `429` dès la 11e tentative | `200` |
+  | Connexion, `/me`, `/books/v1` normaux | `200` | `200` |
+
+#### Limites
+
+- **Verrouillage d'un compte par un tiers.** 5 tentatives ratées sur un compte bloquent aussi son propriétaire pendant une minute. Un attaquant peut l'empêcher de se connecter en répétant ses essais (déni de service ciblé).
+- **Adresse IP vue derrière Docker.** Selon la configuration réseau de l'hôte, le conteneur peut voir l'adresse de la passerelle Docker au lieu de celle du client : la limite « par IP » devient alors commune à tous les clients.
+- **Compteurs en mémoire.** Ils sont remis à zéro à chaque redémarrage et ne sont pas partagés entre plusieurs conteneurs. Une vraie mise en production demanderait un stockage commun (Redis) et permettrait de repasser à plusieurs processus.
+- **Une seule route protégée.** L'inscription, le changement de mot de passe et les autres routes ne sont pas limités.
+- **Un seul processus Python.** Le calcul des empreintes de mots de passe (section 4.3) se fait en partie sous le verrou global de Python : les connexions simultanées sont traitées moins vite qu'avec plusieurs processus.

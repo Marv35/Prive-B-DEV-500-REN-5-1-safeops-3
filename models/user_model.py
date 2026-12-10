@@ -6,6 +6,7 @@ from app import vuln, alive
 from models.books_model import Book
 from random import randrange
 from sqlalchemy.sql import text
+from werkzeug.security import generate_password_hash, check_password_hash
 
 
 class User(db.Model):
@@ -21,8 +22,27 @@ class User(db.Model):
     def __init__(self, username, password, email, admin=False):
         self.username = username
         self.email = email
-        self.password = password
+        self.password = User.hash_password(password)
         self.admin = admin
+
+    @staticmethod
+    def hash_password(password):
+        """Valeur à stocker en base pour un mot de passe."""
+        if vuln:  # Plaintext password storage
+            return password
+        # Instance sécurisée : empreinte PBKDF2-SHA256 salée (Werkzeug), 600 000 itérations
+        # (recommandation OWASP ; Werkzeug 2.2 n'en fait que 260 000 par défaut). La méthode
+        # est fixée explicitement pour ne pas changer si la valeur par défaut évolue.
+        return generate_password_hash(password, method='pbkdf2:sha256:600000')
+
+    def check_password(self, password):
+        """Vérifie un mot de passe saisi par rapport à la valeur stockée."""
+        if vuln:  # Plaintext password comparison
+            return password == self.password  # nosemgrep: plaintext-password-comparison -- instance volontairement vulnérable (vulnerable=1)
+        # Comparaison à temps constant de l'empreinte (check_password_hash).
+        if not isinstance(password, str) or not password:
+            return False
+        return check_password_hash(self.password, password)
 
     def __repr__(self):
         return f'{{"username": "{self.username}", "email": "{self.email}"}}'
@@ -69,7 +89,7 @@ class User(db.Model):
     @staticmethod
     def get_user(username):
         if vuln:  # SQLi Injection
-            user_query = f"SELECT * FROM users WHERE username = '{username}'"
+            user_query = f"SELECT * FROM users WHERE username = '{username}'"  # nosemgrep: sqlalchemy-text-with-formatted-string -- instance volontairement vulnérable (vulnerable=1), corrigé dans le else
             query = db.session.execute(text(user_query))
             ret = query.fetchone()
             if ret:

@@ -61,6 +61,22 @@ Ce dépôt héberge le projet **SafeOps**, dont l'objectif est d'industrialiser 
   - Failles de contrôle d'accès (*BOLA* sur la lecture des secrets de livres d'autrui, changement de mot de passe non autorisé, *Mass Assignment*).
   - Faiblesses d'authentification et d'injection (contournement JWT via clé faible, injections SQL, *RegexDoS*, absence de *rate limiting*, énumération d'utilisateurs).
 
+### 2.4 Corrections apportées à l'instance sécurisée
+
+**Décision de périmètre :** seules les failles encore présentes avec `vulnerable=0` sont corrigées, c'est-à-dire sur l'instance sécurisée (`vampi-secure`, port `5001`). L'instance vulnérable (`vampi-vulnerable`, port `5002`) garde volontairement le comportement d'origine de VAmPI, pour pouvoir comparer une attaque qui réussit et la même attaque bloquée. Chaque correction est donc placée dans la branche `else` d'un bloc `if vuln:`.
+
+Les failles que VAmPI corrige déjà lui-même avec `vulnerable=0` (injection SQL, BOLA, *Mass Assignment*, énumération d'utilisateurs, *RegexDoS*, changement du mot de passe d'autrui) n'ont pas été modifiées. Les corrections ajoutées par l'équipe sont les suivantes :
+
+| Faille (avec `vulnerable=0`) | Correction | Détail |
+| :--- | :--- | :--- |
+| Clé de signature JWT `'random'` codée en dur | Clé lue dans `JWT_SECRET_KEY`, ou générée aléatoirement au démarrage | [SECURITY.md](SECURITY.md) §4.1 |
+| `GET /users/v1/_debug` expose tous les mots de passe | Endpoint désactivé (`404`) | [SECURITY.md](SECURITY.md) §4.2 |
+| Mots de passe stockés en clair | Empreinte PBKDF2-SHA256 (600 000 itérations) | [SECURITY.md](SECURITY.md) §4.3 |
+| Débogueur Werkzeug actif avec `python app.py` | Désactivé par défaut, écoute sur `127.0.0.1` | [SECURITY.md](SECURITY.md) §4.4 |
+| Force brute sur `POST /users/v1/login` | 5 essais par minute et par compte, 10 par adresse IP (`429` au-delà) | [SECURITY.md](SECURITY.md) §4.5 |
+
+Failles conservées volontairement sur `5001`, avec leur justification dans [SECURITY.md](SECURITY.md) : `GET /users/v1` reste public (utilisé pour vérifier le démarrage), ainsi que `GET /createdb` (en attente d'une décision commune avec l'initialisation automatique de la base).
+
 ---
 
 ## 3. Installation, Conteneurisation et Exécution Locale
@@ -86,6 +102,8 @@ python app.py
 ```
 
 L'API est accessible sur `http://127.0.0.1:5000` et Swagger UI sur `http://127.0.0.1:5000/ui/`.
+
+> **Mode par défaut :** sans variable d'environnement, `python app.py` démarre en mode **vulnérable** (`vulnerable=1`), avec le débogueur Werkzeug actif et une écoute sur toutes les interfaces. Pour l'instance sécurisée : `vulnerable=0 python app.py` (débogueur désactivé, écoute sur `127.0.0.1` uniquement, voir [SECURITY.md](SECURITY.md) §4.4).
 
 ### 3.3 Lancement et Isolation via Docker Compose
 

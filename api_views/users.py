@@ -2,7 +2,7 @@ import re
 import jsonschema
 import jwt
 
-from config import db, vuln_app
+from config import db, vuln_app, limiter
 from api_views.json_schemas import *
 from flask import jsonify, Response, request, json
 from models.user_model import User
@@ -22,8 +22,14 @@ def get_all_users():
 
 
 def debug():
-    return_value = jsonify({'users': User.get_all_users_debug()})
-    return return_value
+    if vuln:  # Excessive Data Exposure: every account with its password, no authentication
+        return_value = jsonify({'users': User.get_all_users_debug()})
+        return return_value
+    else:
+        # Endpoint de debug désactivé sur l'instance sécurisée : aucun utilisateur,
+        # même administrateur, n'a besoin des mots de passe des autres. Réponse 404,
+        # comme si la route n'existait pas, pour ne rien révéler.
+        return Response(error_message_helper("Not found"), 404, mimetype="application/json")
 
 def me():
     resp = token_validator(request.headers.get('Authorization'))
@@ -82,6 +88,19 @@ def register_user():
         return Response(error_message_helper("User already exists. Please Log in."), 200, mimetype="application/json")
 
 
+def _login_username_key():
+    """Clé de limitation par compte visé : le nom d'utilisateur envoyé."""
+    data = request.get_json(silent=True)
+    username = data.get('username') if isinstance(data, dict) else None
+    return "login-user:" + str(username)  # nosemgrep: directly-returned-format-string -- clé interne de Flask-Limiter, jamais renvoyée au client (pas une route)
+
+
+# Force brute : limites actives uniquement si vulnerable=0 (RATELIMIT_ENABLED, config.py).
+# - 10 tentatives par minute et par adresse IP ;
+# - 5 tentatives par minute et par compte visé, quelle que soit l'adresse IP.
+# Au-delà : réponse 429 Too Many Requests.
+@limiter.limit("10 per minute")
+@limiter.limit("5 per minute", key_func=_login_username_key)
 def login_user():
     request_data = request.get_json()
 
@@ -90,7 +109,7 @@ def login_user():
         jsonschema.validate(request_data, login_user_schema)
         # fetching user data if the user exists
         user = User.query.filter_by(username=request_data.get('username')).first()
-        if user and request_data.get('password') == user.password:
+        if user and user.check_password(request_data.get('password')):
             auth_token = user.encode_auth_token(user.username)
             responseObject = {
                 'status': 'success',
@@ -99,13 +118,13 @@ def login_user():
             }
             return Response(json.dumps(responseObject), 200, mimetype="application/json")
         if vuln:  # Password Enumeration
-            if user and request_data.get('password') != user.password:
+            if user and not user.check_password(request_data.get('password')):
                 return Response(error_message_helper("Password is not correct for the given username."), 200,
                                 mimetype="application/json")
             elif not user:  # User enumeration
                 return Response(error_message_helper("Username does not exist"), 200, mimetype="application/json")
         else:
-            if (user and request_data.get('password') != user.password) or (not user):
+            if (user and not user.check_password(request_data.get('password'))) or (not user):
                 return Response(error_message_helper("Username or Password Incorrect!"), 200,
                                 mimetype="application/json")
     except jsonschema.exceptions.ValidationError as exc:
@@ -192,7 +211,7 @@ def update_password(username):
                     return Response(error_message_helper("User Not Found"), 400, mimetype="application/json")
             else:
                 user = User.query.filter_by(username=resp['sub']).first()
-                user.password = request_data.get('password')
+                user.password = User.hash_password(request_data.get('password'))
                 db.session.commit()
             responseObject = {
                 'status': 'success',

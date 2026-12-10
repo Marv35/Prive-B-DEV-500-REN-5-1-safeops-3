@@ -186,7 +186,7 @@ jobs:
   # Job 3 : signe l'image et attache les attestations (SBOM, rapport de scan, provenance)
   sign-attest:
     name: "3/4 Signature keyless et attestations Cosign"
-    needs: scan-image
+    needs: [build-push, scan-image] # build-push requis pour lire ses outputs (digest, image_repo)
     runs-on: [self-hosted]
     timeout-minutes: 10
     permissions:
@@ -258,7 +258,7 @@ jobs:
   # Job 4 : vérifie la signature et chaque attestation dans des steps séparés, en lecture seule
   verify:
     name: "4/4 Vérification de la signature et des attestations"
-    needs: sign-attest
+    needs: [build-push, sign-attest] # build-push requis pour lire ses outputs (digest, image_repo, sha, tags)
     runs-on: [self-hosted]
     timeout-minutes: 10
     permissions:

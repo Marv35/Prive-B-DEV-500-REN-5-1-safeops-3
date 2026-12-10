@@ -2,7 +2,9 @@ name: Repository mirroring
 
 on:
   push:
-    branches: ["**"]
+    # main uniquement : évite un run par branche (dont les branches Dependabot,
+    # qui n'ont pas accès aux secrets Actions et échouaient systématiquement)
+    branches: [main]
 
 permissions:
   contents: read
@@ -12,7 +14,9 @@ jobs:
     name: Mirror to personal repository
     # Évite que le workflow tourne aussi sur le dépôt perso (où le secret n'existe pas)
     if: github.repository == 'EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3'
-    runs-on: ubuntu-latest
+    # Runner self-hosted comme la CI/CD : les runners hébergés par GitHub
+    # consomment le quota de minutes facturé (jobs bloqués par la limite de dépense)
+    runs-on: [self-hosted]
     steps:
       - name: Checkout code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

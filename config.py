@@ -5,6 +5,8 @@ import connexion
 from flask import jsonify
 from flask_sqlalchemy import SQLAlchemy
 from connexion.exceptions import ProblemException
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 
 vuln_app = connexion.App(__name__, specification_dir='./openapi_specs')
 
@@ -41,6 +43,28 @@ else:
     vuln_app.app.config['SECRET_KEY'] = _jwt_secret
 # start the db
 db = SQLAlchemy(vuln_app.app)
+
+# Limitation de débit (Flask-Limiter), utilisée sur /users/v1/login (api_views/users.py).
+# Active uniquement sur l'instance sécurisée (vulnerable=0) : l'instance de démonstration
+# garde la force brute illimitée d'origine. Compteurs en mémoire, propres à chaque
+# worker Gunicorn (voir SECURITY.md, section 4.5).
+vuln_app.app.config['RATELIMIT_ENABLED'] = not int(os.getenv('vulnerable', 1))
+limiter = Limiter(get_remote_address, app=vuln_app.app, storage_uri="memory://",
+                  headers_enabled=True)
+
+
+def rate_limit_handler(error):
+    # Réponse 429 au même format que les autres erreurs de VAmPI
+    # (sinon Connexion renvoie son propre format application/problem+json).
+    response = jsonify({
+        "status": "fail",
+        "message": "Too many login attempts. Please try again later.",
+    })
+    response.status_code = 429
+    return response
+
+
+vuln_app.app.register_error_handler(429, rate_limit_handler)
 
 def custom_problem_handler(error):
     # Custom error handler for clarity in structure

@@ -96,7 +96,7 @@ Toutes les sorties sont dans le [rapport](../../reports/docker/dockerfile_securi
 
 | Fichier | Modification |
 | :--- | :--- |
-| [Dockerfile](../../Dockerfile) | `CMD` lance **Gunicorn** (`config:vuln_app`, 2 workers) au lieu de `python app.py`. Gunicorn n'exécute jamais `app.run(debug=True)`, donc le débogueur n'est jamais activé. `--no-control-socket` désactive le socket d'administration de Gunicorn, inutile ici |
+| [Dockerfile](../../Dockerfile) | `CMD` lance **Gunicorn** (`config:vuln_app`, 1 processus et 4 threads depuis l'issue #17) au lieu de `python app.py`. Gunicorn n'exécute jamais `app.run(debug=True)`, donc le débogueur n'est jamais activé. `--no-control-socket` désactive le socket d'administration de Gunicorn, inutile ici |
 | [requirements.txt](../../requirements.txt) | Ajout de `gunicorn==27.0.1`, version épinglée |
 | [docker-compose.yaml](../../docker-compose.yaml) | Ports publiés uniquement sur la boucle locale : `127.0.0.1:5001:5000` et `127.0.0.1:5002:5000` |
 

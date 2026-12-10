@@ -2,7 +2,7 @@ import re
 import jsonschema
 import jwt
 
-from config import db, vuln_app
+from config import db, vuln_app, limiter
 from api_views.json_schemas import *
 from flask import jsonify, Response, request, json
 from models.user_model import User
@@ -88,6 +88,19 @@ def register_user():
         return Response(error_message_helper("User already exists. Please Log in."), 200, mimetype="application/json")
 
 
+def _login_username_key():
+    """Clé de limitation par compte visé : le nom d'utilisateur envoyé."""
+    data = request.get_json(silent=True)
+    username = data.get('username') if isinstance(data, dict) else None
+    return "login-user:" + str(username)  # nosemgrep: directly-returned-format-string -- clé interne de Flask-Limiter, jamais renvoyée au client (pas une route)
+
+
+# Force brute : limites actives uniquement si vulnerable=0 (RATELIMIT_ENABLED, config.py).
+# - 10 tentatives par minute et par adresse IP ;
+# - 5 tentatives par minute et par compte visé, quelle que soit l'adresse IP.
+# Au-delà : réponse 429 Too Many Requests.
+@limiter.limit("10 per minute")
+@limiter.limit("5 per minute", key_func=_login_username_key)
 def login_user():
     request_data = request.get_json()
 

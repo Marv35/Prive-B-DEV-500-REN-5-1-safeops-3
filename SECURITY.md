@@ -285,7 +285,7 @@ Empêcher la falsification des jetons d'authentification. VAmPI signe ses JWT (H
 - **Fonctionnement** (avec `vulnerable=0`) :
   - si la variable d'environnement `JWT_SECRET_KEY` est fournie, [config.py](config.py) l'utilise. Une clé de moins de 32 caractères est refusée : l'application **ne démarre pas** ;
   - si elle est absente, une **clé aléatoire** de 64 caractères (`secrets.token_urlsafe(48)`) est générée au démarrage et un message l'indique dans les logs. Aucune clé n'est donc jamais écrite dans le dépôt, et `docker compose up` fonctionne sans configuration ;
-  - Gunicorn est lancé avec `--preload` ([Dockerfile](Dockerfile)) : l'application est chargée une seule fois, avant la création des 2 workers, qui partagent donc la même clé. Sans cette option, chaque worker générerait sa propre clé, et un jeton émis par l'un serait refusé par l'autre ;
+  - Gunicorn tourne avec **un seul processus** (`--workers 1 --threads 4`, voir 4.5) et `--preload` ([Dockerfile](Dockerfile)) : la clé générée est la même pour toutes les requêtes. Avec plusieurs processus sans `--preload`, chacun générerait sa propre clé, et un jeton émis par l'un serait refusé par l'autre ;
   - [docker-compose.yaml](docker-compose.yaml) transmet `JWT_SECRET_KEY` si elle est définie dans un fichier `.env` local (**exclu de Git** par le [.gitignore](.gitignore)) ou dans l'environnement.
 - **Avec `vulnerable=1`**, la clé `'random'` est conservée, marquée `# nosemgrep` avec sa justification.
 - **Utilisation** :
@@ -307,14 +307,14 @@ Empêcher la falsification des jetons d'authentification. VAmPI signe ses JWT (H
   | Même jeton envoyé à l'instance vulnérable (`5002`) | `200` : accès administrateur (démonstration de la faille) |
   | Démarrage avec `vulnerable=0` et une clé de moins de 32 caractères | Démarrage refusé, message explicite |
   | Démarrage sans `JWT_SECRET_KEY` (et `docker compose up` sans fichier `.env`) | Démarrage normal, clé aléatoire générée, message dans les logs |
-  | 20 requêtes `/me` avec le même jeton valide, sans `JWT_SECRET_KEY` | `200` à chaque fois : les 2 workers partagent la clé |
+  | 20 requêtes `/me` avec le même jeton valide, sans `JWT_SECRET_KEY` | `200` à chaque fois : la clé est la même pour toutes les requêtes |
   | Ancien jeton après un redémarrage, sans `JWT_SECRET_KEY` | `401` : la clé a changé |
 
 #### Limites
 
 - **Clé générée : jetons perdus au redémarrage.** Sans `JWT_SECRET_KEY`, chaque redémarrage du conteneur change la clé : tous les utilisateurs doivent se reconnecter. Acceptable pour ce projet ; en production, il faudrait une clé fixe fournie par un gestionnaire de secrets.
 - **Clé fournie : protégée seulement par le fichier `.env` et l'hôte.** Elle est stockée en clair sur la machine et visible dans l'environnement du conteneur (`docker inspect`). Pas de gestionnaire de secrets (Docker secrets, Vault...).
-- **`--preload` est indispensable.** Lancer l'application sans cette option, ou avec un autre serveur à plusieurs processus, rendrait les jetons aléatoirement invalides quand la clé est générée.
+- **Un seul processus, ou `--preload`.** Lancer l'application avec plusieurs processus sans `--preload` rendrait les jetons aléatoirement invalides quand la clé est générée.
 - **La longueur est contrôlée, pas l'aléa.** Une clé de 32 caractères prévisible (`aaaa...`) est acceptée : la génération avec `secrets.token_urlsafe` relève de la discipline de chacun.
 - **Pas de rotation.** Changer la clé invalide immédiatement tous les jetons en cours ; aucune période de transition n'est gérée.
 - **L'instance `5002` reste falsifiable**, par conception.
@@ -411,3 +411,45 @@ Ne pas exposer le débogueur Werkzeug. Lancé directement avec `python app.py`, 
 - **`FLASK_DEBUG=1` réactive le débogueur** : c'est un choix explicite du développeur, qui ne doit jamais être fait sur une instance accessible par d'autres.
 - **Serveur de développement.** Même sans débogueur, `python app.py` utilise le serveur intégré de Flask, qui n'est pas conçu pour la production. Seule l'image Docker (Gunicorn) doit être exposée.
 - **`vulnerable` vaut `1` par défaut dans `app.py`** : `python app.py` sans variable d'environnement démarre en mode vulnérable, avec le débogueur. Il faut lancer `vulnerable=0 python app.py` pour l'instance sécurisée. Ce choix par défaut vient de VAmPI et n'a pas été modifié (l'image Docker, elle, est en `vulnerable=0` par défaut).
+
+### 4.5 Limitation des tentatives de connexion
+
+#### Objectif
+
+Freiner les attaques par force brute sur `POST /users/v1/login`. Dans VAmPI d'origine, rien ne limite le nombre d'essais : un attaquant peut tester une liste de mots de passe sur un compte, ou un mot de passe courant sur tous les comptes, aussi vite que le serveur répond.
+
+#### Méthode et outil
+
+- **Configuration** : [config.py](config.py) (création du limiteur et format de la réponse `429`), [api_views/users.py](api_views/users.py) (limites sur `login_user`), [Dockerfile](Dockerfile), [requirements.txt](requirements.txt)
+- **Outil** : [Flask-Limiter](https://flask-limiter.readthedocs.io) `4.1.1`, épinglé. Installé avec Flask `2.2.5` sans changer aucune autre version ; le scan Trivy de l'image ne relève aucune vulnérabilité dans ses dépendances (`limits`, `deprecated`, `wrapt`, `ordered-set`).
+- **Fonctionnement** : deux limites cumulées sur la connexion, actives seulement avec `vulnerable=0` (`RATELIMIT_ENABLED`) :
+  - **10 tentatives par minute et par adresse IP** : freine un attaquant qui essaie beaucoup de comptes ;
+  - **5 tentatives par minute et par compte visé**, quelle que soit l'adresse IP : protège un compte précis, même contre une attaque répartie sur plusieurs adresses.
+
+  Au-delà, la réponse est `429 Too Many Requests`, au format des autres erreurs de VAmPI (`{"status": "fail", "message": ...}`), avec les en-têtes `Retry-After` et `X-RateLimit-*`.
+- **Un seul processus Gunicorn** (`--workers 1 --threads 4`) : les compteurs sont gardés en mémoire. Avec 2 processus, chacun tenait ses propres compteurs, et les tests montraient un blocage après 8 tentatives au lieu de 5. Les 4 threads permettent toujours de traiter 4 requêtes en parallèle.
+- **Semgrep** : la fonction qui calcule la clé « par compte » lit la requête et renvoie une chaîne ; la règle `directly-returned-format-string` la prend pour une route. C'est un faux positif (la valeur n'est jamais renvoyée au client), marqué `# nosemgrep` avec sa justification.
+- **Vérification** :
+
+  ```sh
+  for i in $(seq 7); do
+    curl -s -o /dev/null -w "%{http_code} " -H 'Content-Type: application/json' \
+      -d '{"username":"name1","password":"bad"}' http://127.0.0.1:5001/users/v1/login
+  done   # 5001 : 200 200 200 200 200 429 429  (5002 : toujours 200)
+  ```
+
+  | Test | `5001` | `5002` |
+  | :--- | :--- | :--- |
+  | 10 mauvais mots de passe sur `name2` | `200` × 5, puis `429` | `200` × 10 |
+  | Bon mot de passe sur un compte bloqué | `429` jusqu'à la fin de la minute | `200` |
+  | Connexion à un autre compte pendant le blocage | `200` | `200` |
+  | 8 comptes différents depuis la même adresse, après 6 essais | `429` dès la 11e tentative | `200` |
+  | Connexion, `/me`, `/books/v1` normaux | `200` | `200` |
+
+#### Limites
+
+- **Verrouillage d'un compte par un tiers.** 5 tentatives ratées sur un compte bloquent aussi son propriétaire pendant une minute. Un attaquant peut l'empêcher de se connecter en répétant ses essais (déni de service ciblé).
+- **Adresse IP vue derrière Docker.** Selon la configuration réseau de l'hôte, le conteneur peut voir l'adresse de la passerelle Docker au lieu de celle du client : la limite « par IP » devient alors commune à tous les clients.
+- **Compteurs en mémoire.** Ils sont remis à zéro à chaque redémarrage et ne sont pas partagés entre plusieurs conteneurs. Une vraie mise en production demanderait un stockage commun (Redis) et permettrait de repasser à plusieurs processus.
+- **Une seule route protégée.** L'inscription, le changement de mot de passe et les autres routes ne sont pas limités.
+- **Un seul processus Python.** Le calcul des empreintes de mots de passe (section 4.3) se fait en partie sous le verrou global de Python : les connexions simultanées sont traitées moins vite qu'avec plusieurs processus.

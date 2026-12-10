@@ -76,9 +76,14 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 #   workers. Si JWT_SECRET_KEY est absente, la clé aléatoire générée par config.py
 #   est ainsi partagée par tous les workers (sinon un jeton signé par un worker
 #   serait refusé par l'autre).
+# - --workers 1 --threads 4 : un seul processus, 4 requêtes traitées en parallèle.
+#   Les compteurs de limitation de débit (Flask-Limiter, en mémoire) sont ainsi
+#   partagés : avec 2 processus, chacun aurait ses propres compteurs et les limites
+#   de /users/v1/login seraient en pratique doublées.
 CMD ["gunicorn", \
      "--bind", "0.0.0.0:5000", \
-     "--workers", "2", \
+     "--workers", "1", \
+     "--threads", "4", \
      "--preload", \
      "--access-logfile", "-", \
      "--no-control-socket", \

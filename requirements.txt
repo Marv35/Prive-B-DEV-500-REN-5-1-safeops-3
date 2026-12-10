@@ -5,7 +5,7 @@ jsonschema==4.17.3
 sqlalchemy==2.0.2
 swagger-ui-bundle
 PyJWT==2.15.1
-markupsafe==2.1.2
+markupsafe==3.0.4
 # Serveur WSGI de production utilisé dans l'image Docker (remplace le serveur de debug Flask)
 gunicorn==27.0.1
 # Limitation du nombre de tentatives de connexion (instance sécurisée, issue #17)

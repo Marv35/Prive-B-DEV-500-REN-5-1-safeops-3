@@ -22,8 +22,14 @@ def get_all_users():
 
 
 def debug():
-    return_value = jsonify({'users': User.get_all_users_debug()})
-    return return_value
+    if vuln:  # Excessive Data Exposure: every account with its password, no authentication
+        return_value = jsonify({'users': User.get_all_users_debug()})
+        return return_value
+    else:
+        # Endpoint de debug désactivé sur l'instance sécurisée : aucun utilisateur,
+        # même administrateur, n'a besoin des mots de passe des autres. Réponse 404,
+        # comme si la route n'existait pas, pour ne rien révéler.
+        return Response(error_message_helper("Not found"), 404, mimetype="application/json")
 
 def me():
     resp = token_validator(request.headers.get('Authorization'))

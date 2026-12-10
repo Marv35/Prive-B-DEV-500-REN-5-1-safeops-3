@@ -117,6 +117,8 @@ paths:
                         username:
                           type: string
                           example: 'name1'
+        '404':
+          description: Endpoint disabled on the secure instance (vulnerable=0)
   /users/v1/register:
     post:
       tags:

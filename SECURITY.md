@@ -320,3 +320,31 @@ Empêcher la falsification des jetons d'authentification. VAmPI signe ses JWT (H
 - **Pas de rotation.** Changer la clé invalide immédiatement tous les jetons en cours ; aucune période de transition n'est gérée.
 - **L'instance `5002` reste falsifiable**, par conception.
 - **Seule la clé est corrigée.** Les autres faiblesses liées aux jetons (absence de révocation, durée de vie configurable via `tokentimetolive`) ne sont pas traitées ici.
+
+### 4.2 Endpoint de debug `/users/v1/_debug`
+
+#### Objectif
+
+Supprimer une exposition excessive de données. `GET /users/v1/_debug` renvoie, **sans authentification**, tous les comptes avec leur **mot de passe en clair** et leur statut administrateur.
+
+#### Méthode et outil
+
+- **Configuration** : [api_views/users.py](api_views/users.py) (fonction `debug`), [openapi3.yml](openapi_specs/openapi3.yml)
+- **Fonctionnement** : avec `vulnerable=0`, l'endpoint est **désactivé** et répond `404 Not found`, comme si la route n'existait pas. Il est désactivé plutôt que réservé aux administrateurs : aucun utilisateur, même administrateur, n'a besoin des mots de passe des autres. Avec `vulnerable=1`, le comportement d'origine est conservé.
+- **Vérification** :
+
+  ```sh
+  curl -s http://127.0.0.1:5001/users/v1/_debug   # 404, aucune donnée
+  curl -s http://127.0.0.1:5002/users/v1/_debug   # 200, mots de passe en clair (démonstration)
+  ```
+
+  | Test | `5001` | `5002` |
+  | :--- | :--- | :--- |
+  | `GET /users/v1/_debug` sans jeton | `404` | `200`, mots de passe affichés |
+  | `GET /users/v1/_debug` avec un jeton valide | `404` | `200` |
+
+#### Limites
+
+- **La route reste déclarée** dans [openapi3.yml](openapi_specs/openapi3.yml) et visible dans l'interface Swagger (`/ui`) : son existence n'est pas cachée, seule sa réponse change.
+- **Les mots de passe restent stockés en clair** dans la base : la correction supprime un moyen de les lire, pas la faiblesse de stockage.
+- **`GET /users/v1` reste public sur `5001`** : il liste le nom et l'e-mail de tous les utilisateurs sans authentification. Cette exposition est conservée volontairement : la procédure de démarrage à froid (issue C1) s'appuie sur `GET /users/v1` → `200` sur les deux instances pour vérifier que l'application fonctionne.

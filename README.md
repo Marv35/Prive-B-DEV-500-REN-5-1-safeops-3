@@ -123,12 +123,13 @@ docker compose down
   - Interdiction des commits directs sur la branche `main` (`no-commit-to-branch`).
   - Validation syntaxique des fichiers YAML et JSON (`check-yaml`, `check-json`).
   - Détection de secrets et clés privées avant chaque commit (`detect-private-key`, détection de secrets).
-- **Politique de sécurité (`docs/SECURITY.md`) :** Détaille chaque mécanisme de sécurité (objectif, outil, limites), la stratégie de seuils de sévérité et la gestion des faux positifs (`.trivyignore`) ainsi que des dettes de sécurité documentées.
+- **Politique de sécurité (`SECURITY.md`) :** Détaille chaque mécanisme de sécurité (objectif, outil, limites), la stratégie de seuils de sévérité et la gestion des faux positifs (`.trivyignore`) ainsi que des dettes de sécurité documentées.
 - **Documentation technique (`docs/`) :**
-  - `docs/inspection/` : cartographie initiale (`context.md`, `data_flow.md`, `technical_stack.md`).
-  - `docs/contribution/` : justifications des configurations locales (`justification_gitignore.md`, `pre-commit_check.md`).
-  - `docs/collaboration/` : état des lieux avant/après durcissement Docker et Compose (`etat_des_lieux_docker_avant_modification.md`, `dockerfile_securise.md`, `etat_docker_post-modification_compose.md`).
-  - `docs/security/` : analyse des scans initiaux et automatisation (`inspection_initial_scan_of_Trivy.md`, `automatisation_securite.md`).
+  - `docs/inspection/` : cartographie initiale (`context.md`, `data_flow.md`, `technical_stack.md`, `trivy_scan_initial.md`).
+  - `docs/contribution/` : justifications des configurations locales (`gitignore_justification.md`, `pre_commit_validation.md`).
+  - `docs/collaboration/` : Docker et Compose, avant et après durcissement (`docker_etat_initial.md`, `dockerfile_securise.md`, `compose_isolation_reseau.md`).
+  - `docs/automation/` : pipelines CI/CD, scans et dépendances (`sec_ci.md`, `sec_cd.md`, `trivy_scan.md`).
+  - `docs/guides/` : notes de cours sur les concepts CI/CD et la sécurité (`concepts_cicd.md`).
 
 ---
 

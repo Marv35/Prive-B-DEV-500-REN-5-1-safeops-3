@@ -37,6 +37,8 @@ Points importants :
 - Un workflow appelé **ne peut pas avoir plus de permissions** que le job appelant. C'est pour ça que `sca` redéclare `actions: read` et `security-events: write` : ils servent uniquement à l'envoi SARIF.
 - Le job `metrics` de `sec_ci.yml` (`needs: sca`) récupère ensuite les artefacts produits ici (`trivy-repo-reports-*`, `trivy-image-reports-*`) pour calculer les métriques globales (y compris en cas d'échec de la Gate, les artefacts ayant déjà été uploadés).
 
+- **`Dockerfile` (issue #10)** : image Alpine épinglée par digest, multi-stage, utilisateur non-root. C'est lui que construit le job `trivy-image`. Les CVE restantes viennent des dépendances de `requirements.txt` (Flask, PyJWT, Werkzeug), pas du système.
+- **`docker-compose.yaml`** : le sujet nomme le livrable `docker-compose.yml` (Compose accepte les deux, mais autant suivre le sujet). Les ports sont désormais publiés uniquement sur `127.0.0.1`, et l'image lance Gunicorn au lieu du serveur de debug Flask (voir [dockerfile_securise.md](../collaboration/dockerfile_securise.md), section 5).
 ## 3. Vue d'ensemble
 
 ```text

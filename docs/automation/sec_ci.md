@@ -362,4 +362,4 @@ git log -S "n17N4AxTbL4" --oneline     # quel commit a ajouté ce texte ?
 - **Gate Trivy limitée aux vulnérabilités corrigeables.** Une CVE CRITICAL ou HIGH sans version corrigée publiée ne bloque pas : elle reste visible dans les rapports et doit être suivie manuellement.
 - **Exceptions temporaires.** Une entrée de `.trivyignore` désactive le blocage pour cette CVE. La date `exp:` limite le risque d'oubli, mais rien ne vérifie automatiquement que chaque exception a bien son entrée dans le registre des dettes.
 - **Analyse statique uniquement.** Le SAST ne détecte ni la BOLA, ni le mass assignment, ni l'absence de limitation de débit : ces failles dépendent de la logique métier et demandent des tests dynamiques (DAST).
-- **Ancien workflow.** [docker-image.yml](../../.github/workflows/docker-image.yml), hérité du projet d'origine, utilise des actions non épinglées et pousse sur Docker Hub depuis une branche `master` inexistante. Il devrait être supprimé.
+

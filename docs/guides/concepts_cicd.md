@@ -367,7 +367,6 @@ Le switch `vulnerable=1` active des failles **volontaires**. Le but n'est donc p
 - **Artifacts éphémères** : 7 jours. Les rapports importants doivent être archivés dans `reports/trivy/` via une PR.
 - **Onglet Security** actif uniquement sur le miroir personnel.
 - **Runner** : `trivy_scan.yml` tourne sur `ubuntu-latest`, alors que le sujet privilégie les runners self-hosted Epitech pour la CI.
-- **Workflow hérité** : dans la dernière archive du dépôt que j'ai vue, `docker-image.yml` (d'origine VAmPI) est encore dans `.github/workflows/`. Il se déclenche sur `master`, publie sur Docker Hub et n'épingle aucune action. Notre propre doc dit qu'il ne devrait pas y être : à vérifier.
 - **Un résultat de scan n'est pas un verdict** : il faut vérifier si la faille est exploitable chez nous avant de décider.
 
 ---

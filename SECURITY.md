@@ -282,19 +282,23 @@ Empêcher la falsification des jetons d'authentification. VAmPI signe ses JWT (H
 
 #### Méthode et outil
 
-- **Configuration** : [config.py](config.py), [docker-compose.yaml](docker-compose.yaml), [.env.example](.env.example)
-- **Fonctionnement** :
-  - avec `vulnerable=0`, [config.py](config.py) lit la clé dans la variable d'environnement `JWT_SECRET_KEY`. Si elle est absente ou fait moins de 32 caractères, l'application **refuse de démarrer** (`RuntimeError`) au lieu de se rabattre sur une clé faible ;
-  - avec `vulnerable=1`, la clé `'random'` est conservée, marquée `# nosemgrep` avec sa justification ;
-  - [docker-compose.yaml](docker-compose.yaml) transmet `JWT_SECRET_KEY` au service sécurisé depuis un fichier `.env` local, **exclu de Git** par le [.gitignore](.gitignore). La syntaxe `${JWT_SECRET_KEY:?...}` fait échouer `docker compose` si la variable n'est pas définie.
-- **Utilisation** (une fois par clone) :
+- **Configuration** : [config.py](config.py), [Dockerfile](Dockerfile), [docker-compose.yaml](docker-compose.yaml), [.env.example](.env.example)
+- **Fonctionnement** (avec `vulnerable=0`) :
+  - si la variable d'environnement `JWT_SECRET_KEY` est fournie, [config.py](config.py) l'utilise. Une clé de moins de 32 caractères est refusée : l'application **ne démarre pas** ;
+  - si elle est absente, une **clé aléatoire** de 64 caractères (`secrets.token_urlsafe(48)`) est générée au démarrage et un message l'indique dans les logs. Aucune clé n'est donc jamais écrite dans le dépôt, et `docker compose up` fonctionne sans configuration ;
+  - Gunicorn est lancé avec `--preload` ([Dockerfile](Dockerfile)) : l'application est chargée une seule fois, avant la création des 2 workers, qui partagent donc la même clé. Sans cette option, chaque worker générerait sa propre clé, et un jeton émis par l'un serait refusé par l'autre ;
+  - [docker-compose.yaml](docker-compose.yaml) transmet `JWT_SECRET_KEY` si elle est définie dans un fichier `.env` local (**exclu de Git** par le [.gitignore](.gitignore)) ou dans l'environnement.
+- **Avec `vulnerable=1`**, la clé `'random'` est conservée, marquée `# nosemgrep` avec sa justification.
+- **Utilisation** :
+  - par défaut : `docker compose up -d --build`, rien à configurer ;
+  - pour une clé stable entre les redémarrages (facultatif) :
 
-  ```sh
-  cp .env.example .env
-  python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # génère une clé
-  # coller la valeur générée après JWT_SECRET_KEY= dans .env
-  docker compose up -d --build
-  ```
+    ```sh
+    cp .env.example .env
+    python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # génère une clé
+    # coller la valeur générée après JWT_SECRET_KEY= dans .env
+    docker compose up -d --build
+    ```
 
 - **Vérification** :
 
@@ -302,12 +306,16 @@ Empêcher la falsification des jetons d'authentification. VAmPI signe ses JWT (H
   | :--- | :--- |
   | Jeton administrateur forgé avec la clé `'random'`, envoyé à l'instance sécurisée (`5001`) | `401` : jeton rejeté |
   | Même jeton envoyé à l'instance vulnérable (`5002`) | `200` : accès administrateur (démonstration de la faille) |
-  | Démarrage avec `vulnerable=0` sans `JWT_SECRET_KEY`, ou avec une clé de moins de 32 caractères | Démarrage refusé |
-  | `docker compose up` sans fichier `.env` | Compose refuse de démarrer |
+  | Démarrage avec `vulnerable=0` et une clé de moins de 32 caractères | Démarrage refusé, message explicite |
+  | Démarrage sans `JWT_SECRET_KEY` (et `docker compose up` sans fichier `.env`) | Démarrage normal, clé aléatoire générée, message dans les logs |
+  | 20 requêtes `/me` avec le même jeton valide, sans `JWT_SECRET_KEY` | `200` à chaque fois : les 2 workers partagent la clé |
+  | Ancien jeton après un redémarrage, sans `JWT_SECRET_KEY` | `401` : la clé a changé |
 
 #### Limites
 
-- **La clé n'est protégée que par le fichier `.env` et l'hôte.** Elle est stockée en clair sur la machine et visible dans l'environnement du conteneur (`docker inspect`). Pas de gestionnaire de secrets (Docker secrets, Vault...).
+- **Clé générée : jetons perdus au redémarrage.** Sans `JWT_SECRET_KEY`, chaque redémarrage du conteneur change la clé : tous les utilisateurs doivent se reconnecter. Acceptable pour ce projet ; en production, il faudrait une clé fixe fournie par un gestionnaire de secrets.
+- **Clé fournie : protégée seulement par le fichier `.env` et l'hôte.** Elle est stockée en clair sur la machine et visible dans l'environnement du conteneur (`docker inspect`). Pas de gestionnaire de secrets (Docker secrets, Vault...).
+- **`--preload` est indispensable.** Lancer l'application sans cette option, ou avec un autre serveur à plusieurs processus, rendrait les jetons aléatoirement invalides quand la clé est générée.
 - **La longueur est contrôlée, pas l'aléa.** Une clé de 32 caractères prévisible (`aaaa...`) est acceptée : la génération avec `secrets.token_urlsafe` relève de la discipline de chacun.
 - **Pas de rotation.** Changer la clé invalide immédiatement tous les jetons en cours ; aucune période de transition n'est gérée.
 - **L'instance `5002` reste falsifiable**, par conception.

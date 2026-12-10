@@ -72,9 +72,14 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # - config:vuln_app : point d'entrée importé via config.py (importer app.py en
 #   premier provoque une erreur d'import circulaire avec models/).
 # - --no-control-socket : pas de socket d'administration de Gunicorn, inutile ici.
+# - --preload : l'application est importée une seule fois, avant la création des
+#   workers. Si JWT_SECRET_KEY est absente, la clé aléatoire générée par config.py
+#   est ainsi partagée par tous les workers (sinon un jeton signé par un worker
+#   serait refusé par l'autre).
 CMD ["gunicorn", \
      "--bind", "0.0.0.0:5000", \
      "--workers", "2", \
+     "--preload", \
      "--access-logfile", "-", \
      "--no-control-socket", \
      "config:vuln_app"]

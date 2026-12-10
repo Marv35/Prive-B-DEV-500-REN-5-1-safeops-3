@@ -9,9 +9,10 @@ services:
     environment:
       - vulnerable=0
       - tokentimetolive=3600
-      # Clé de signature des JWT, lue dans le fichier .env (non versionné, voir .env.example).
-      # Compose refuse de démarrer si elle est absente.
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY manquante, copier .env.example en .env et la renseigner}
+      # Clé de signature des JWT, facultative : lue dans le fichier .env (non versionné,
+      # voir .env.example) ou dans l'environnement. Absente, une clé aléatoire est générée
+      # au démarrage du conteneur.
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
     # Rattache l'instance sécurisée à un réseau dédié plutôt qu'au réseau par défaut partagé,
     # afin d'isoler ses flux des autres services de la stack.
     networks:

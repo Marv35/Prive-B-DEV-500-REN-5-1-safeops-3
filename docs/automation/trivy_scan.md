@@ -1,150 +1,148 @@
-# Automatisation des scans Trivy
+# Documentation - `trivy_scan.yml`
 
-Ce document décrit le workflow Trivy en place, pourquoi il est construit ainsi, et comment l'utiliser.
-
----
+Workflow GitHub Actions de scan Trivy du projet SafeOps (VAmPI). Fichier : `.github/workflows/trivy_scan.yml`.
 
 ## 1. Objectif
 
-VAmPI est **volontairement vulnérable** : un scan trouvera toujours des findings. Les scans Trivy servent à **mesurer l'avancement des corrections** et à **bloquer les vulnérabilités graves qu'une mise à jour suffit à corriger**. Ils tournent sur GitHub, sans clone ni installation locale.
+Mesurer l'état de sécurité du dépôt et de l'image Docker avec Trivy, publier les rapports complets, puis **bloquer le pipeline via une étape dédiée (« Gate »)** s'il reste des vulnérabilités `CRITICAL` ou `HIGH` corrigeables (issue #14).
 
-> Mode actuel (issue #14) : **bloquant sur les CRITICAL et HIGH corrigeables**. Les scans produisent toujours leurs rapports complets ; une dernière étape « Gate » fait échouer le job s'il reste une vulnérabilité CRITICAL ou HIGH ayant une version corrigée (voir 3.3). Le reste est signalé sans bloquer.
->
-> **Intégration à `sec_ci.yml` (issue #13) :** ce workflow est désormais **appelé** par le job `sca` de `sec_ci.yml` (*reusable workflow*). Il fournit l'analyse Trivy de la CI de sécurité, à côté de Gitleaks et de Semgrep, et ses rapports alimentent le tableau de métriques commun. Voir [docs/automation/sec_ci.md](sec_ci.md).
+Les scans eux-mêmes utilisent `--exit-code 0` afin de ne jamais interrompre le job avant la génération, l'affichage et l'archivage des rapports. Le blocage n'intervient qu'à la toute fin du job, garantissant que l'équipe dispose toujours des livrables pour analyser les alertes.
 
-## 2. Fichiers
+## 2. Comment il est déclenché
 
-| Fichier | Rôle |
-|---|---|
-| `.github/workflows/trivy_scan.yml` | Scans Trivy automatiques (dépôt + image) |
-| `.trivyignore` | Gestion ciblée des faux positifs et des dettes de sécurité acceptées (voir section 4) |
-| `docs/automation/trivy_scan.md` | Ce document |
+| Déclencheur | Rôle |
+| --- | --- |
+| `workflow_call` | **Usage principal.** Le workflow est appelé par `sec_ci.yml` via le job `sca`. |
+| `workflow_dispatch` | Lancement manuel : onglet Actions > Trivy scan > Run workflow. |
 
-La mise à jour automatique des dépendances (Dependabot) est documentée séparément dans `docs/DEPENDABOT.md`.
+Il n'a **volontairement pas** de déclencheurs `push` / `pull_request` propres. Sinon Trivy tournerait deux fois : une fois lui-même, une fois via la CI.
 
-## 3. Le workflow `trivy_scan.yml`
+### Lien avec `sec_ci.yml`
 
-### 3.1 Déclencheurs
+Dans `sec_ci.yml`, le job SCA est simplement :
 
-| Événement | Pourquoi |
-|---|---|
-| `workflow_call` | Appel par `sec_ci.yml` (job `sca`), qui se déclenche sur les `push` sur `main` et les `pull_request` vers `main` |
-| `workflow_dispatch` | Lancement manuel : onglet **Actions** → **Trivy scan** → **Run workflow** |
+```yaml
+sca:
+  name: SCA (Trivy)
+  uses: ./.github/workflows/trivy_scan.yml
+  permissions:
+    contents: read
+    actions: read
+    security-events: write
+```
 
-Les déclencheurs `push` et `pull_request` ont été retirés de ce fichier : `sec_ci.yml` les porte déjà et appelle ce workflow. Les garder aurait lancé Trivy **deux fois** par PR. Les moments d'exécution restent les mêmes : à chaque PR vers `main` et après chaque merge.
+Points importants :
 
-Les branches de travail n'ont pas leur propre run : leur résultat apparaît dès qu'une PR est ouverte. Cela évite les runs en double.
-
-`concurrency` annule les anciens runs d'une PR quand on pousse à nouveau, mais **jamais** ceux de `main`, pour ne perdre aucun point de mesure.
-
-### 3.2 Deux jobs indépendants
-
-Ils tournent **en parallèle** (exigence « jobs séparés par responsabilité »).
-
-| Job | Cible | Scanners | Condition |
-|---|---|---|---|
-| `trivy-repo` | Le dépôt (`trivy fs`) | vulnérabilités, secrets, misconfigurations | Toujours |
-| `trivy-image` | L'image Docker (`trivy image`) | vulnérabilités, secrets | Si un `Dockerfile` existe (cas actuel : oui) |
-
-Le `Dockerfile` existe (issue #10) : `trivy-image` construit l'image **localement sur le runner** (`vampi:scan`), la scanne, et ne la publie nulle part (la publication sur GHCR relève de `sec_cd.yml`). Le step « Vérifier la présence du Dockerfile » reste un garde-fou : si le `Dockerfile` est absent d'une branche, le job se termine vert avec une note, sans erreur.
-
-### 3.3 Étapes de chaque job
-
-1. **Checkout code** : récupère le code (`persist-credentials: false` pour ne pas laisser le token dans la config git).
-2. **Install Trivy** : version figée (`v0.77.0`), avec cache de la base de vulnérabilités.
-3. **Scan** : un seul scan en JSON, avec `--exit-code 0`.
-4. **Conversion** : `trivy convert` produit le rapport **table** (`.txt`) et le **SARIF** à partir du JSON. Un seul scan garantit que les trois formats sont cohérents.
-5. **Job Summary** : tableau du nombre de findings par sévérité, calculé avec `jq`.
-6. **Artefact** : les trois fichiers horodatés, conservés **7 jours** (maximum autorisé par le dépôt).
-7. **Upload SARIF** : exécuté uniquement sur le dépôt miroir personnel (voir 3.5).
-8. **Gate - CRITICAL/HIGH corrigeables** (issue #14) : relit le rapport JSON avec `jq` et **fait échouer le job** s'il reste une vulnérabilité CRITICAL ou HIGH dont la version corrigée (`FixedVersion`) est connue. Chaque CVE en cause est affichée en annotation dans la PR. Placée en dernier, cette étape laisse les rapports et le SARIF se publier avant l'échec. Les CVE listées dans `.trivyignore` ne sont plus dans le rapport et ne bloquent pas.
-
-### 3.4 Rapports produits
-
-Nom des fichiers : `reports/trivy/trivy-repo-AAAAMMJJTHHMMSSZ.{txt,json,sarif}` et `reports/trivy/trivy-image-AAAAMMJJTHHMMSSZ.{txt,json,sarif}` (heure UTC). Le chemin `reports/trivy/` est celui du dépôt, ce qui permet de commiter un rapport en gardant le même nom.
-
-Où les trouver : page du run → **Summary** (métriques) → **Artifacts** (fichiers).
-
-Les rapports sont écrits sur le runner puis publiés en artefacts. Le workflow **ne les commite pas dans le dépôt** : `main` est protégée (pas de commit direct) et lui donner `contents: write` élargirait ses droits, ce qui va à l'encontre du moindre privilège.
-
-**Les artefacts expirent après 7 jours.** Pour garder une trace durable (scan de référence, étapes marquantes de la progression, comparaison avec le scan initial du jalon 1), télécharger les rapports et les ajouter dans `reports/trivy/` via une PR.
-
-### 3.5 Upload SARIF et onglet Security
-
-Le dépôt Epitech n'a pas **GitHub Code Security** activé et personne dans l'équipe n'a les droits admin : GitHub y refuse l'upload (« Code Security must be enabled for this repository to use code scanning »).
-
-Pour contourner cette limite sans provoquer d'erreur sur le dépôt d'évaluation, le workflow contrôle la variable `SARIF_UPLOAD_REPO` :
-- **Sur le dépôt personnel (miroir)** : la condition `github.repository == env.SARIF_UPLOAD_REPO` est vraie ; les fichiers `.sarif` sont envoyés vers l'onglet **Security** avec une **catégorie** distincte par job (`trivy-repo` et `trivy-image`) afin d'éviter qu'un upload n'écrase l'autre.
-- **Sur le dépôt Epitech** : l'étape d'upload est automatiquement ignorée (*skipped*). Le fichier `.sarif` reste malgré tout généré et téléchargeable dans les artefacts.
-
-Cette différence d'environnement est documentée dans `SECURITY.md` : le Job Summary et les artefacts garantissent la traçabilité des résultats sur le dépôt Epitech.
-
-### 3.6 Choix de sécurité du workflow
-
-| Choix | Raison |
-|---|---|
-| `permissions: contents: read` global + droits ciblés par job | Moindre privilège : `actions: read` et `security-events: write` sont restreints aux jobs effectuant l'upload SARIF, sans aucun droit d'écriture sur le code (`contents: write` absent) |
-| Actions épinglées par SHA complet | Un tag (`v4`) peut être déplacé vers du code malveillant, un hash de commit non |
-| Runner `self-hosted` sur le dépôt Epitech, `ubuntu-latest` sur le dépôt miroir | Le sujet impose les runners auto-hébergés d'Epitech ; le dépôt miroir n'en a pas, il garde donc `ubuntu-latest` (machine éphémère) pour continuer à envoyer les SARIF |
-| Version de Trivy figée (`version: v0.77.0`) | Sans ce paramètre, `setup-trivy` installe la dernière version publiée à chaque run |
-| `timeout-minutes: 10` | Respecte la limite de durée du sujet |
-| Cache de la base Trivy | Évite de retélécharger la base à chaque run |
-| Aucun secret utilisé | Trivy n'en a pas besoin ; le `GITHUB_TOKEN` automatique suffit |
-
-## 4. Faux positifs : `.trivyignore`
-
-Le fichier contient une entrée active : **CVE-2024-34069** (Werkzeug), une **dette de sécurité** acceptée jusqu'au 2027-03-08 (issue #14, registre dans `SECURITY.md`, section 2.3). Ce n'est pas un faux positif : la vulnérabilité est réelle, mais sa correction exige la migration vers Connexion 3. Règles :
-
-- une entrée par ligne (CVE ou identifiant de misconfiguration) ;
-- toujours un commentaire au-dessus : raison, risque, auteur, date, PR de validation ;
-- une date d'expiration `exp:AAAA-MM-JJ` pour forcer la réévaluation ;
-- on n'ignore jamais pour « faire passer le pipeline » : on ne baisse pas les seuils globaux.
-
-## 5. Lire les résultats
-
-1. Page du run → **Summary** : le tableau donne le nombre de findings par sévérité. Comparer avec le run précédent montre la progression.
-2. **Artifacts** → télécharger le `.txt` pour le détail (paquet, version installée, version corrigée).
-3. Pour une CVE : vérifier si le composant est réellement utilisé et exposé dans VAmPI, et si une version corrigée existe. Si la mise à jour casse l'application, adapter le code ou documenter la dette de sécurité (voir `docs/DEPENDABOT.md`).
-4. Rappel : avec `vulnerable=1`, certaines vulnérabilités applicatives sont **intentionnelles** et ne sont pas des erreurs de dépendance.
-
-## 6. Remarques sur les fichiers d'origine
+- `sec_ci.yml` tourne sur les **PR vers `main`** et les **push sur `main`** : le scan Trivy tourne donc sur exactement ces événements.
+- Un workflow appelé **ne peut pas avoir plus de permissions** que le job appelant. C'est pour ça que `sca` redéclare `actions: read` et `security-events: write` : ils servent uniquement à l'envoi SARIF.
+- Le job `metrics` de `sec_ci.yml` (`needs: sca`) récupère ensuite les artefacts produits ici (`trivy-repo-reports-*`, `trivy-image-reports-*`) pour calculer les métriques globales (y compris en cas d'échec de la Gate, les artefacts ayant déjà été uploadés).
 
 - **`Dockerfile` (issue #10)** : image Alpine épinglée par digest, multi-stage, utilisateur non-root. C'est lui que construit le job `trivy-image`. Les CVE restantes viennent des dépendances de `requirements.txt` (Flask, PyJWT, Werkzeug), pas du système.
 - **`docker-compose.yaml`** : le sujet nomme le livrable `docker-compose.yml` (Compose accepte les deux, mais autant suivre le sujet). Les ports sont désormais publiés uniquement sur `127.0.0.1`, et l'image lance Gunicorn au lieu du serveur de debug Flask (voir [dockerfile_securise.md](../collaboration/dockerfile_securise.md), section 5).
+## 3. Vue d'ensemble
 
-## 7. Glossaire
+```text
+sec_ci.yml (PR -> main / push main)
+   |
+   +-- secret-scan (Gitleaks, bloquant)
+   +-- sast (Semgrep)
+   +-- sca  ---> trivy_scan.yml
+   |               |-- trivy-repo  : fs scan (vuln + secret + misconfig) -> rapports -> Gate
+   |               '-- trivy-image : build + image scan (vuln + secret)   -> rapports -> Gate
+   '-- metrics (needs: secret-scan, sast, sca)
+```
 
-**Trivy** : scanner open source qui détecte vulnérabilités connues, secrets exposés et mauvaises configurations.
+Les deux jobs `trivy-repo` et `trivy-image` sont **indépendants** et tournent **en parallèle**.
 
-**CVE** : identifiant public d'une vulnérabilité connue. **CVSS** : score de gravité de 0 à 10 dont découlent LOW, MEDIUM, HIGH, CRITICAL.
+## 4. Configuration globale
 
-**SCA** : analyse des dépendances. **SAST** : analyse du code source sans l'exécuter.
+- **Permissions par défaut** : `contents: read` (moindre privilège). Chaque job ajoute `actions: read` et `security-events: write` uniquement pour l'upload SARIF.
+- **Concurrency** : groupe `trivy-<ref>`. Les anciens runs d'une **PR** sont annulés (`cancel-in-progress` vrai seulement si l'événement est `pull_request`) ; ceux de `main` ne sont jamais annulés, pour garder l'historique complet.
+- **Variable `SARIF_UPLOAD_REPO`** : nom du dépôt perso (`Marv35/Prive-B-DEV-500-REN-5-1-safeops-3`). Elle sert de condition pour l'envoi SARIF (voir section 6).
+- **Runner** : choisi dynamiquement.
+  - Dépôt Epitech (`EpitechBachelorPromo2027/B-DEV-500-REN-5-1-safeops-3`) : `self-hosted` (exigence du sujet).
+  - Tout autre dépôt (miroir perso) : `ubuntu-latest`, car il n'a pas de runner self-hosted.
+- **Timeout** : 10 minutes par job.
+- **Supply chain** : toutes les actions sont épinglées par SHA complet et Trivy est figé en `v0.77.0` (sinon la dernière version publiée serait utilisée). La base de vulnérabilités est mise en cache (`cache: true` sur `setup-trivy`). Le checkout utilise `persist-credentials: false`.
 
-**SARIF** : format JSON standard des résultats d'outils de sécurité, lisible par GitHub.
+## 5. Détail des jobs
 
-**Code scanning** : fonctionnalité GitHub qui affiche ces résultats dans l'onglet Security.
+### 5.1 `trivy-repo` : scan du dépôt
 
-**Runner éphémère** : machine créée pour un job puis détruite.
+| # | Étape | Ce qu'elle fait |
+| --- | --- | --- |
+| 1 | Checkout code | Récupère le code. |
+| 2 | Install Trivy | Installe Trivy `v0.77.0` avec cache de la base. |
+| 3 | Scan Trivy du dépôt (JSON) | `trivy fs --scanners vuln,secret,misconfig` avec `--exit-code 0` (ne bloque pas à cette étape). Génère un horodatage `TS` (UTC) exporté dans `GITHUB_ENV`. |
+| 4 | Convertir le rapport | `trivy convert` du JSON vers un **tableau texte** (`.txt`) et un **SARIF** (`.sarif`). Un seul scan, trois formats. |
+| 5 | Métriques dans le Job Summary | Tableau par sévérité (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN) avec nombre de CVE, secrets et misconfigurations, calculé avec `jq`. Visible directement dans la page du run. |
+| 6 | Sauvegarder les rapports | Upload en artefact `trivy-repo-reports-<TS>` (`.json`, `.txt`, `.sarif`), rétention 7 jours. |
+| 7 | Envoyer le SARIF | Upload vers l'onglet Security, **uniquement sur le dépôt perso** (section 6). |
+| 8 | Gate - CRITICAL/HIGH corrigeables | Vérifie avec `jq` s'il reste des CVE `CRITICAL` ou `HIGH` ayant une `FixedVersion`. Fait échouer le job (`exit 1`) si c'est le cas (section 7). |
 
-**`GITHUB_TOKEN`** : jeton temporaire du workflow, dont `permissions` règle les droits.
+### 5.2 `trivy-image` : scan de l'image Docker
 
-**Artefact** : fichier produit par un run et conservé pour téléchargement.
+Même logique, avec un garde-fou en plus.
 
-**Job Summary** : page Markdown affichée sur la page du run.
+1. **Checkout code**.
+2. **Vérifier la présence du Dockerfile** : si `Dockerfile` n'existe pas dans la branche, `exists=false`, un message est écrit dans le Job Summary et **toutes les étapes suivantes sont ignorées** (`if: steps.check.outputs.exists == 'true'`). Le job reste vert.
+3. **Build de l'image** : `docker build --tag vampi:scan .` (local au runner, **aucune publication**).
+4. **Install Trivy** (même version figée, même cache).
+5. **Scan de l'image** : `trivy image --scanners vuln,secret` (pas de `misconfig` ici : c'est le rôle du scan du dépôt), `--exit-code 0`.
+6. **Conversion** en table + SARIF.
+7. **Job Summary** : tableau par sévérité (CVE et secrets).
+8. **Artefact** `trivy-image-reports-<TS>`, rétention 7 jours.
+9. **Envoi SARIF** vers l'onglet Security, uniquement sur le dépôt perso.
+10. **Gate - CRITICAL/HIGH corrigeables** : même contrôle bloquant que sur le dépôt (section 7), exécuté uniquement si le `Dockerfile` existe.
 
-**Reporting only / bloquant** : un contrôle reporting only produit un rapport sans faire échouer le pipeline ; un contrôle bloquant le fait échouer au-delà d'un seuil.
+## 6. Dépôt Epitech vs dépôt perso
 
-**Faux positif** : alerte qui n'est pas une vraie vulnérabilité dans notre contexte.
+Le workflow s'exécute **sur les deux dépôts** (scan, rapports, métriques, artefacts, gate). La seule étape réservée au dépôt perso est l'**envoi SARIF vers l'onglet Security** :
 
-**Épinglage par SHA** : référencer une action par le hash de son commit plutôt que par un tag modifiable.
+```yaml
+if: ${{ !cancelled() && github.repository == env.SARIF_UPLOAD_REPO }}
+```
 
-**Moindre privilège** : ne donner que les droits strictement nécessaires.
+**Pourquoi ?** Le dépôt Epitech n'a pas GitHub Code Security (pas de droits admin) : GitHub refuse l'upload SARIF et le job échouerait. Sur Epitech, ces étapes sont donc *skipped*. Sur le dépôt perso (miroir), les résultats Trivy apparaissent dans **Security > Code scanning**, avec les catégories `trivy-repo` et `trivy-image`.
 
-## 8. Limites et suite
+|  | Dépôt Epitech | Dépôt perso (miroir) |
+| --- | --- | --- |
+| Runner | `self-hosted` | `ubuntu-latest` |
+| Scan, rapports, Job Summary, artefacts, Gate | Oui | Oui |
+| Upload SARIF vers l'onglet Security | Non (skipped) | Oui |
 
-- Ce workflow **ne corrige rien** : il mesure et bloque la fusion d'une vulnérabilité CRITICAL ou HIGH corrigeable. Les CVE sans correctif et les dettes inscrites dans `.trivyignore` passent.
-- **Artefacts éphémères** : 7 jours seulement ; les rapports importants doivent être archivés dans `reports/trivy/`.
-- **Onglet Security conditionnel** : actif uniquement sur le dépôt miroir personnel (ignoré sur le dépôt Epitech faute de Code Security, voir 3.5).
-- Trivy ne remplace ni un SAST (Semgrep) ni un scan de secrets dédié (Gitleaks).
-- **Runners Epitech** : `trivy-image` a besoin de Docker et le Job Summary de `jq` sur le runner auto-hébergé.
-- Suite : `sec_ci.yml` est en place (secrets bloquants, SCA bloquante sur les CRITICAL/HIGH corrigeables, SAST en reporting) ; prochaines étapes : seuil bloquant pour le SAST, puis `sec_cd.yml`.
+## 7. Fonctionnement de la Gate (issue #14)
+
+La dernière étape de chaque job (`Gate - CRITICAL/HIGH corrigeables`) applique la politique de blocage du projet sur le rapport JSON généré précédemment :
+
+```bash
+jq '[.Results[]?.Vulnerabilities[]? | select((.Severity=="CRITICAL" or .Severity=="HIGH") and (.FixedVersion // "") != "")] | length' "$F"
+```
+
+- **Critères de blocage** : le job échoue (`exit 1`) dès qu'au moins **1 vulnérabilité** remplit ces deux conditions :
+  1. Sa sévérité est **`CRITICAL`** ou **`HIGH`**.
+  2. Un correctif existe (**`FixedVersion` non vide**). Les vulnérabilités sans correctif disponible ne bloquent pas le pipeline afin de ne pas paralyser les livraisons sur une dette technique externe non résoluble.
+- **Positionnement en fin de job** : l'étape s'exécute avec `if: ${{ !cancelled() }}` après l'upload des artefacts et l'envoi SARIF. Ainsi, même si la Gate échoue, les rapports sont déjà sauvegardés et exploitables.
+- **Diagnostic rapide** :
+  - Pour chaque CVE bloquante, une annotation d'erreur GitHub Actions (`::error title=Trivy ...::`) affiche directement dans la PR la sévérité, l'identifiant CVE, le paquet concerné, la version installée et la version corrective cible (`InstalledVersion -> FixedVersion`).
+  - Un verdict clair (`OK` ou `ECHEC` avec le compteur `N`) est ajouté à la fin du **Job Summary**.
+- **Gestion des exceptions** : les faux positifs ou risques acceptés et justifiés passent uniquement par le fichier `.trivyignore` à la racine du dépôt (lu nativement par Trivy lors du scan).
+
+## 8. Rapports produits
+
+Tous les fichiers sont écrits dans `reports/trivy/` **sur le runner** (rien n'est commité) et publiés en artefacts :
+
+- `trivy-repo-<TS>.json | .txt | .sarif`
+- `trivy-image-<TS>.json | .txt | .sarif`
+
+`TS` est au format `YYYYMMDDTHHMMSSZ` (UTC), ce qui satisfait l'exigence de rapports horodatés. Le **JSON** est la source de vérité (utilisé par `jq` pour le Job Summary et la Gate, ainsi que par le script de métriques de la CI), le **table** est lisible par un humain, le **SARIF** alimente GitHub Security.
+
+## 9. Points d'attention
+
+- **Bloquant sur CRITICAL/HIGH corrigeables** : les scans tournent avec `--exit-code 0` pour garantir la publication des rapports, mais l'étape finale `Gate` fait échouer le workflow s'il reste des CVE `CRITICAL` ou `HIGH` ayant une `FixedVersion`.
+- **Exceptions via `.trivyignore`** : ne jamais désactiver la Gate pour faire passer une PR ; documenter toute exception légitime dans `.trivyignore`.
+- **Rétention 7 jours** : maximum autorisé par le dépôt, donc l'historique long terme se lit via les métriques et les runs, pas via les artefacts.
+- **Misconfigurations** : uniquement dans le scan du dépôt, pas dans celui de l'image.
+- **Dockerfile absent** : le scan d'image et sa Gate sont ignorés sans erreur, pratique avant le jalon Collaboration.
+- **Mise à jour de Trivy** : bumper `version: v0.77.0` dans les **deux** jobs en même temps.
+- **Lancement manuel** (`workflow_dispatch`) : fonctionne, mais sans passer par `sec_ci.yml` donc sans job `metrics`.

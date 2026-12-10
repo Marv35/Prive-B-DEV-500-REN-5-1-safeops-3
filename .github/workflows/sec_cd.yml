@@ -3,7 +3,7 @@ name: sec_cd
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: ["sec_ci"] # se déclenche toujours après la CI
+    workflows: ["Security CI"] # se déclenche toujours après la CI
     types:
       - completed
     branches:
@@ -19,8 +19,10 @@ env:
   REGISTRY: ghcr.io # service d'hébergement et de gestion d'images de conteneurs intégré directement à GitHub
 
 jobs:
-  build-push-and-verify:
-    name: "Build, publication GHCR, scan image, SBOM et signature Cosign"
+  # Job 1 : construit l'image au commit validé par la CI et la publie sur GHCR
+  build-push:
+    name: "1/6 Build et publication de l'image sur GHCR"
+    # si Security CI échoue, sec_cd apparaît en skipped
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
@@ -29,39 +31,64 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
+    # Sorties transmises aux jobs suivants (digest de l'image, nom normalisé, commit publié, tags)
+    outputs:
+      digest: ${{ steps.build_push.outputs.digest }}
+      image_repo: ${{ steps.name.outputs.image_repo }}
+      sha: ${{ steps.src.outputs.sha }}
+      short: ${{ steps.src.outputs.short }}
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
-      - name: Récupérer le dépôt
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Récupère le commit validé par la CI (head_sha)
+      - name: Récupérer le dépôt au commit validé par la CI
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
-      # GHCR n'accepte que des minuscules : github.repository contient des majuscules
-      # (EpitechBachelorPromo2027/...). On calcule le nom une fois, pour tous les steps suivants.
-      - name: Normaliser le nom de l'image en minuscules
+      # Échoue si le commit récupéré n'est pas celui validé par la CI
+      - name: Contrôler que le commit publié est celui validé par la CI
+        id: src
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
-          echo "IMAGE_REPO=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          SHA=$(git rev-parse HEAD)
+          if [ "$SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Commit récupéré ($SHA) différent du commit validé par la CI ($EXPECTED_SHA)"
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "short=${SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      # GHCR n'accepte que des minuscules
+      - name: Normaliser le nom de l'image en minuscules
+        id: name
+        run: |
+          set -euo pipefail
+          echo "image_repo=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Configurer Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 
 
       - name: Connexion au registre GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Le tag sha-<7 caractères> est construit depuis le commit validé par la CI (steps.src), plus depuis github.sha.
       - name: Calculer les tags de l'image
         id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302
         with:
-          images: ${{ env.IMAGE_REPO }}
+          images: ${{ steps.name.outputs.image_repo }}
           tags: |
-            type=sha,prefix=sha-
+            type=raw,value=sha-${{ steps.src.outputs.short }}
             type=raw,value=latest,enable={{is_default_branch}}
 
+      # [NOUVEAU] `provenance: mode=max` attache à l'image sur GHCR une attestation de provenance (SLSA) générée par BuildKit.
       - name: Construire et pousser l'image sur GHCR
         id: build_push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -70,79 +97,244 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          provenance: mode=max
+          sbom: false # le SBOM est généré et attesté par les jobs 2 et 4
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Job 2 : scanne l'image publiée (bloquant), enregistre le rapport de scan horodaté et génère le SBOM
+  scan-and-sbom:
+    name: "2/6 Scan de l'image publiée et génération du SBOM"
+    needs: build-push
+    runs-on: [self-hosted]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
+    steps:
+      # Récupère le même commit que le build (nécessaire pour lire .trivyignore)
+      - name: Récupérer le dépôt au commit publié
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build-push.outputs.sha }}
+          persist-credentials: false
+
+      # Connexion en lecture au registre pour que Trivy puisse tirer l'image publiée
+      - name: Connexion au registre GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Installer Trivy
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           cache: true
 
-      - name: Scanner les vulnérabilités de l'image et générer le SBOM
+      # Un seul horodatage UTC partagé par tous les fichiers de rapport de ce run.
+      - name: Horodater les rapports
+        id: ts
         run: |
           set -euo pipefail
-          TS=$(date -u +%Y%m%dT%H%M%SZ)
-          IMAGE_REF="${IMAGE_REPO}@${{ steps.build_push.outputs.digest }}"
+          echo "ts=$(date -u +%Y%m%dT%H%M%SZ)" >> "$GITHUB_OUTPUT"
           mkdir -p reports/cd
-          SBOM_FILE="reports/cd/sbom-${TS}.cdx.json"
 
+      # Rapport complet de l'image (JSON + table), non bloquant : il est conservé même si le gate échoue ensuite
+      - name: Enregistrer le rapport de scan complet de l'image
+        env:
+          TS: ${{ steps.ts.outputs.ts }}
+        run: |
+          set -euo pipefail
+          trivy image \
+            --exit-code 0 \
+            --format json \
+            --output "reports/cd/trivy-image-${TS}.json" \
+            "$IMAGE_REF"
+          trivy convert \
+            --format table \
+            --output "reports/cd/trivy-image-${TS}.txt" \
+            "reports/cd/trivy-image-${TS}.json"
+
+      # Génère le SBOM CycloneDX de l'image publiée (horodaté)
+      - name: Générer le SBOM CycloneDX
+        env:
+          TS: ${{ steps.ts.outputs.ts }}
+        run: |
+          set -euo pipefail
+          trivy image \
+            --format cyclonedx \
+            --output "reports/cd/sbom-${TS}.cdx.json" \
+            "$IMAGE_REF"
+
+      # Gate bloquant : fait échouer le job (donc la CD) si une CVE CRITICAL ou HIGH corrigeable subsiste
+      - name: Bloquer sur les vulnérabilités CRITICAL et HIGH
+        run: |
+          set -euo pipefail
           trivy image \
             --exit-code 1 \
             --severity CRITICAL,HIGH \
             --ignore-unfixed \
             "$IMAGE_REF"
 
-          trivy image \
-            --format cyclonedx \
-            --output "$SBOM_FILE" \
-            "$IMAGE_REF"
-
-          echo "SBOM_FILE=$SBOM_FILE" >> "$GITHUB_ENV"
-
-      - name: Archiver le SBOM en artefact
+      # Rapports + SBOM en artefact, même si le gate a échoué
+      - name: Archiver les rapports et le SBOM en artefact
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom-ghcr-${{ github.run_id }}
-          path: ${{ env.SBOM_FILE }}
-          retention-days: 90
+          name: cd-reports-${{ github.run_id }}
+          path: reports/cd/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Job 3 : signe l'image (keyless) puis vérifie la signature
+  sign-image:
+    name: "3/6 Signature keyless et vérification de la signature"
+    needs: [build-push, scan-and-sbom]
+    runs-on: [self-hosted]
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      id-token: write
+    env:
+      IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+      # Identité attendue : le fichier sec_cd.yml de ce dépôt
+      IDENTITY_REGEXP: '^https://github\.com/${{ github.repository }}/\.github/workflows/sec_cd\.yml@refs/heads/.+$'
+    steps:
+      - name: Connexion au registre GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Installer Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      # Signature keyless (identité OIDC du workflow), puis vérification de l'identité attendue.
-      # Le SBOM est attaché sous forme d'attestation CycloneDX signée
-      # (`cosign attach sbom` est déprécié et ne signe pas le SBOM).
-      - name: Signer, vérifier et attester le SBOM sur GHCR
+      # Signature keyless : certificat de courte durée lié à l'identité OIDC du workflow
+      - name: Signer l'image (keyless)
         run: |
           set -euo pipefail
-          IMAGE_REF="${IMAGE_REPO}@${{ steps.build_push.outputs.digest }}"
-          IDENTITY_REGEXP="^https://github.com/${{ github.repository }}/"
-          OIDC_ISSUER="https://token.actions.githubusercontent.com"
-
           cosign sign --yes "$IMAGE_REF"
 
+      # Vérifie la signature et l'identité du signataire
+      - name: Vérifier la signature de l'image
+        run: |
+          set -euo pipefail
           cosign verify "$IMAGE_REF" \
             --certificate-identity-regexp="$IDENTITY_REGEXP" \
-            --certificate-oidc-issuer="$OIDC_ISSUER"
+            --certificate-oidc-issuer="$OIDC_ISSUER" > /dev/null
+          echo "Signature valide pour $IMAGE_REF"
 
+  # Job 4 : attache le SBOM à l'image sous forme d'attestation signée
+  attest-sbom:
+    name: "4/6 Attestation du SBOM et vérification"
+    needs: [build-push, scan-and-sbom, sign-image]
+    runs-on: [self-hosted]
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      id-token: write
+    env:
+      IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+      IDENTITY_REGEXP: '^https://github\.com/${{ github.repository }}/\.github/workflows/sec_cd\.yml@refs/heads/.+$'
+    steps:
+      # Récupère le SBOM produit par le job 2
+      - name: Télécharger le SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: cd-reports-${{ github.run_id }}
+          path: reports/cd
+
+      - name: Connexion au registre GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Installer Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab 
+
+      # Attache le SBOM CycloneDX à l'image dans GHCR en tant qu'attestation signée (keyless)
+      - name: Attacher le SBOM à l'image (attestation CycloneDX)
+        run: |
+          set -euo pipefail
+          SBOM_FILE=$(ls reports/cd/sbom-*.cdx.json | head -n 1)
+          echo "SBOM attesté : $SBOM_FILE"
           cosign attest --yes \
             --type cyclonedx \
             --predicate "$SBOM_FILE" \
             "$IMAGE_REF"
 
+      # Confirme que l'attestation SBOM est bien présente dans GHCR et signée par la bonne identité
+      - name: Vérifier l'attestation du SBOM
+        run: |
+          set -euo pipefail
           cosign verify-attestation "$IMAGE_REF" \
             --type cyclonedx \
             --certificate-identity-regexp="$IDENTITY_REGEXP" \
             --certificate-oidc-issuer="$OIDC_ISSUER" > /dev/null
+          echo "Attestation SBOM présente et valide pour $IMAGE_REF"
 
+  # Job 5 : contrôle que l'attestation de provenance générée au build est bien attachée à l'image dans GHCR
+  verify-provenance:
+    name: "5/6 Contrôle de l'attestation de provenance"
+    needs: [build-push, sign-image]
+    runs-on: [self-hosted]
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    env:
+      IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
+    steps:
+      - name: Configurer Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Connexion au registre GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Lit la provenance dans GHCR ; échoue si l'image n'en porte aucune
+      - name: Vérifier la présence de la provenance
+        run: |
+          set -euo pipefail
+          PROV=$(docker buildx imagetools inspect "$IMAGE_REF" --format '{{ json .Provenance }}')
+          if [ -z "$PROV" ] || [ "$PROV" = "null" ] || [ "$PROV" = "{}" ]; then
+            echo "::error::Aucune attestation de provenance attachée à $IMAGE_REF"
+            exit 1
+          fi
+          echo "Attestation de provenance présente pour $IMAGE_REF"
+
+  # Job 6 : résumé de livraison
+  delivery-summary:
+    name: "6/6 Résumé de livraison"
+    needs: [build-push, scan-and-sbom, sign-image, attest-sbom, verify-provenance]
+    runs-on: [self-hosted]
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
+      COMMIT: ${{ needs.build-push.outputs.sha }}
+      TAGS: ${{ needs.build-push.outputs.tags }}
+    steps:
+      # Les tags passent par une variable d'environnement
       - name: Publier le résumé de livraison
         run: |
           set -euo pipefail
           {
             echo "### Résumé sec_cd"
-            echo "- Image : \`${IMAGE_REPO}@${{ steps.build_push.outputs.digest }}\`"
-            echo "- Tags : \`${{ steps.meta.outputs.tags }}\`"
-            echo "- SBOM : \`${SBOM_FILE}\`"
+            echo "- Commit validé par la CI : \`${COMMIT}\`"
+            echo "- Image : \`${IMAGE_REF}\`"
+            echo "- Tags : \`${TAGS//$'\n'/, }\`"
+            echo "- Scan Trivy : aucune CVE CRITICAL/HIGH corrigeable (rapport en artefact \`cd-reports\`)"
             echo "- Signature Cosign : signée et vérifiée"
             echo "- SBOM CycloneDX : attesté et vérifié"
+            echo "- Provenance : attestation présente"
           } >> "$GITHUB_STEP_SUMMARY"

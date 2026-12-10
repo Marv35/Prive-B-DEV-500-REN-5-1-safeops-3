@@ -26,7 +26,7 @@ Ce dépôt héberge le projet **SafeOps**, dont l'objectif est d'industrialiser 
 | **Garde-fous locaux** | `pre-commit` (`.pre-commit-config.yaml`) | Blocage de `main`, validation YAML/JSON, détection de secrets |
 | **Conteneurisation** | Docker (*multi-stage*, non-root, `.dockerignore`), Docker Compose | Exécution isolée, reproductible et segmentée par réseau |
 | **Audit & Sécurité** | Trivy (`.trivyignore`), Gitleaks, Semgrep, Cosign, Syft | Scans de vulnérabilités, secrets, SAST, SBOM et signature |
-| **CI/CD & Registre** | GitHub Actions (`trivy_scan.yml`, `docker-image.yml`, futurs `sec_ci.yml` / `sec_cd.yml`), GHCR | Automatisation des contrôles et publication d'artefacts signés |
+| **CI/CD & Registre** | GitHub Actions (`trivy_scan.yml`, ` .yml`, futurs `sec_ci.yml` / `sec_cd.yml`), GHCR | Automatisation des contrôles et publication d'artefacts signés |
 
 ### 2.2 Composants et Flux de Données
 
@@ -138,7 +138,6 @@ docker compose down
 ### 5.1 Workflows en place
 
 - **`.github/workflows/trivy_scan.yml` :** Analyse automatisée de vulnérabilités et de secrets via Trivy avec génération de rapports multi-formats (`.txt`, `.json`, `.sarif`), résumé dans le *Job Summary* GitHub Actions et conservation en *artifacts*.
-- **`.github/workflows/docker-image.yml` :** Vérification de la construction de l'image Docker.
 
 ### 5.2 Architecture cible CI/CD (`sec_ci.yml` & `sec_cd.yml`)
 

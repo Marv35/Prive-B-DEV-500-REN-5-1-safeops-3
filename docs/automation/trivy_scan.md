@@ -109,7 +109,6 @@ Le fichier contient une entrée active : **CVE-2024-34069** (Werkzeug), une **de
 
 ## 6. Remarques sur les fichiers d'origine
 
-- **`docker-image.yml` (VAmPI d'origine) : ne doit pas être dans `.github/workflows/`.** Il se déclenche sur `master`, publie sur Docker Hub avec des secrets `DOCKERHUB_*` et n'épingle aucune action. Le sujet précise que tout ce qui est dans `.github/workflows/` est évalué comme production de l'équipe.
 - **`Dockerfile` (issue #10)** : image Alpine épinglée par digest, multi-stage, utilisateur non-root. C'est lui que construit le job `trivy-image`. Les CVE restantes viennent des dépendances de `requirements.txt` (Flask, PyJWT, Werkzeug), pas du système.
 - **`docker-compose.yaml`** : le sujet nomme le livrable `docker-compose.yml` (Compose accepte les deux, mais autant suivre le sujet). Les ports sont désormais publiés uniquement sur `127.0.0.1`, et l'image lance Gunicorn au lieu du serveur de debug Flask (voir [dockerfile_securise.md](../collaboration/dockerfile_securise.md), section 5).
 

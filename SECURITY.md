@@ -273,6 +273,11 @@ Contrôler côté serveur, indépendamment des postes des collaborateurs :
 
 Corrections réalisées dans le cadre de l'issue #17. Elles s'appliquent **uniquement à l'instance sécurisée** (`vulnerable=0`, port `5001`). L'instance de démonstration (`vulnerable=1`, port `5002`) garde volontairement les failles d'origine : chaque correction est placée dans une branche `if vuln:` / `else`.
 
+**Failles conservées volontairement sur l'instance sécurisée :**
+
+- `GET /users/v1` reste public : la procédure de démarrage à froid (issue C1) l'utilise pour vérifier que l'application répond (voir les limites de la section 4.2) ;
+- `GET /createdb` reste accessible sans authentification : n'importe qui peut réinitialiser la base. Sa protection dépend de l'initialisation automatique de la base prévue par l'issue C1, qui garde `/createdb` comme commande de réinitialisation dans le README ; elle sera décidée avec cette issue.
+
 ### 4.1 Clé de signature des JWT
 
 #### Objectif

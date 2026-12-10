@@ -79,7 +79,7 @@ Toutes les sorties sont dans le [rapport](../../reports/docker/dockerfile_securi
 
 - **Dépendances applicatives vulnérables** : Trivy relève encore 23 CVE dans `PyJWT 2.6.0`, `Werkzeug 2.2.3` et `Flask 2.2.2`. Elles viennent de `requirements.txt` et de VAmPI lui-même ; leur correction passe par une mise à jour des dépendances, hors du périmètre du Dockerfile.
 - ~~**Mode debug Flask actif et serveur de développement**~~ : corrigé, voir la section 5.
-- **`debug=True` reste écrit dans `app.py`** : lancer l'application hors Docker avec `python app.py` réactive le débogueur Werkzeug. À réserver au développement local.
+- ~~**`debug=True` reste écrit dans `app.py`**~~ : corrigé pour l'instance sécurisée par l'issue #17 (voir [SECURITY.md](../../SECURITY.md), section 4.4). Avec `vulnerable=1`, `python app.py` active toujours le débogueur, volontairement.
 - **Reproductibilité partielle** : `apk upgrade` et les dépendances non épinglées (`swagger-ui-bundle`) installent la dernière version du jour. Deux builds à des dates différentes peuvent donc différer. Il faut reconstruire régulièrement l'image et mettre à jour le digest de base.
 - **Durcissement à l'exécution** : `read_only`, `cap_drop: [ALL]` et `security_opt: no-new-privileges` se configurent dans `docker-compose.yaml`. L'image est compatible avec ces options (seul `database/` doit rester accessible en écriture, via un volume ou un `tmpfs`).
 

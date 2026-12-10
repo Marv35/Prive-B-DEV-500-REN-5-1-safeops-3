@@ -386,3 +386,29 @@ Ne plus stocker ni comparer les mots de passe en clair. Dans VAmPI d'origine, la
 - **Énumération par le temps de réponse.** Pour un nom d'utilisateur inexistant, aucune empreinte n'est calculée : la réponse est plus rapide que pour un compte existant, ce qui permet de deviner les comptes valides malgré le message d'erreur générique.
 - **Aucune politique de mot de passe.** La longueur et la complexité ne sont pas vérifiées : `pass1` reste accepté.
 - **PBKDF2 plutôt qu'Argon2 ou scrypt**, plus résistants aux attaques sur GPU. PBKDF2 a été retenu parce qu'il est fourni par Werkzeug sans nouvelle dépendance.
+
+### 4.4 Mode debug de Flask (`python app.py`)
+
+#### Objectif
+
+Ne pas exposer le débogueur Werkzeug. Lancé directement avec `python app.py`, VAmPI démarre Flask avec `debug=True` sur `0.0.0.0` : à chaque erreur 500, la page renvoyée contient la trace complète, le code source et une **console Python interactive** protégée par un simple PIN, accessible depuis tout le réseau.
+
+#### Méthode et outil
+
+- **Configuration** : [app.py](app.py)
+- **Fonctionnement** : avec `vulnerable=0`, le débogueur est **désactivé par défaut** et le serveur n'écoute que sur la boucle locale (`127.0.0.1`). Pour le développement, il peut être activé explicitement avec `FLASK_DEBUG=1`, et l'adresse changée avec `FLASK_RUN_HOST`. Avec `vulnerable=1`, l'appel d'origine est conservé et marqué `# nosemgrep`.
+- **Dans Docker**, ce code n'est jamais exécuté : l'image lance Gunicorn (voir [docs/collaboration/dockerfile_securise.md](docs/collaboration/dockerfile_securise.md), section 5). La correction concerne donc les lancements hors Docker.
+- **Semgrep** : les alertes `web-app-run-debug-enabled` et `web-app-run-all-interfaces` disparaissent.
+- **Vérification** : `python app.py` lancé dans chaque mode, puis `GET /books/v1` avant `/createdb` pour provoquer une erreur 500.
+
+  | Test | `vulnerable=0` | `vulnerable=1` |
+  | :--- | :--- | :--- |
+  | Log de démarrage | `Debug mode: off`, `Running on http://127.0.0.1:5000` | `Debug mode: on`, `Running on all addresses (0.0.0.0)` |
+  | Erreur 500 depuis la machine elle-même | Page d'erreur simple, sans débogueur | Page du débogueur Werkzeug |
+  | Accès depuis une autre adresse IP | Connexion refusée | Page du débogueur Werkzeug |
+
+#### Limites
+
+- **`FLASK_DEBUG=1` réactive le débogueur** : c'est un choix explicite du développeur, qui ne doit jamais être fait sur une instance accessible par d'autres.
+- **Serveur de développement.** Même sans débogueur, `python app.py` utilise le serveur intégré de Flask, qui n'est pas conçu pour la production. Seule l'image Docker (Gunicorn) doit être exposée.
+- **`vulnerable` vaut `1` par défaut dans `app.py`** : `python app.py` sans variable d'environnement démarre en mode vulnérable, avec le débogueur. Il faut lancer `vulnerable=0 python app.py` pour l'instance sécurisée. Ce choix par défaut vient de VAmPI et n'a pas été modifié (l'image Docker, elle, est en `vulnerable=0` par défaut).

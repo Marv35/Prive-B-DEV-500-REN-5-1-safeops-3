@@ -160,6 +160,12 @@ docker run --rm -v "$PWD":/src semgrep/semgrep semgrep scan --config .semgrep/ -
 
 Chaque résultat affiche le fichier, la ligne de code concernée et le message de la règle.
 
+**Depuis l'issue #17**, les failles conservées volontairement pour l'instance vulnérable (`vulnerable=1`) portent un commentaire `# nosemgrep` avec leur justification : la seconde commande ne renvoie donc plus rien. Pour voir les résultats que ces commentaires masquent, ajouter `--disable-nosem` :
+
+```sh
+docker run --rm -v "$PWD":/src semgrep/semgrep semgrep scan --config .semgrep/ --metrics=off --disable-nosem
+```
+
 ---
 
 ## 3. Sécurité du workflow lui-même

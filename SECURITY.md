@@ -348,3 +348,41 @@ Supprimer une exposition excessive de données. `GET /users/v1/_debug` renvoie, 
 - **La route reste déclarée** dans [openapi3.yml](openapi_specs/openapi3.yml) et visible dans l'interface Swagger (`/ui`) : son existence n'est pas cachée, seule sa réponse change.
 - **Les mots de passe restent stockés en clair** dans la base : la correction supprime un moyen de les lire, pas la faiblesse de stockage.
 - **`GET /users/v1` reste public sur `5001`** : il liste le nom et l'e-mail de tous les utilisateurs sans authentification. Cette exposition est conservée volontairement : la procédure de démarrage à froid (issue C1) s'appuie sur `GET /users/v1` → `200` sur les deux instances pour vérifier que l'application fonctionne.
+
+### 4.3 Stockage des mots de passe
+
+#### Objectif
+
+Ne plus stocker ni comparer les mots de passe en clair. Dans VAmPI d'origine, la colonne `password` de la base SQLite contient le mot de passe tel quel : toute fuite de la base (fichier copié, injection SQL, endpoint de debug) donne directement les mots de passe, souvent réutilisés ailleurs par les utilisateurs.
+
+#### Méthode et outil
+
+- **Configuration** : [models/user_model.py](models/user_model.py) (méthodes `hash_password` et `check_password`), [api_views/users.py](api_views/users.py) (connexion et changement de mot de passe)
+- **Outil** : `werkzeug.security` (dépendance déjà présente via Flask), algorithme **PBKDF2-SHA256** avec un sel aléatoire par mot de passe et **600 000 itérations** (recommandation OWASP ; la valeur par défaut de Werkzeug 2.2 n'est que de 260 000).
+- **Fonctionnement** : toute la logique est centralisée dans le modèle `User`, avec un seul `if vuln:` :
+  - `hash_password` calcule la valeur stockée : l'empreinte avec `vulnerable=0`, le mot de passe en clair avec `vulnerable=1` ;
+  - `check_password` vérifie un mot de passe saisi : `check_password_hash` (comparaison à temps constant) avec `vulnerable=0`, simple `==` avec `vulnerable=1` ;
+  - elles sont utilisées à l'inscription, à la création des comptes de démonstration (`/createdb`), à la connexion et au changement de mot de passe.
+- **Semgrep** : les 3 alertes `plaintext-password-comparison` de `api_views/users.py` disparaissent. La comparaison en clair conservée pour `vulnerable=1` et l'injection SQL d'origine (`get_user`) sont marquées `# nosemgrep` avec leur justification.
+- **Vérification** :
+
+  ```sh
+  # Contenu de la base pour name1
+  docker exec vampi-secure     python -c "import sqlite3; print(sqlite3.connect('/vampi/database/database.db').execute(\"select password from users where username='name1'\").fetchone())"
+  docker exec vampi-vulnerable python -c "import sqlite3; print(sqlite3.connect('/vampi/database/database.db').execute(\"select password from users where username='name1'\").fetchone())"
+  ```
+
+  | Test | `5001` | `5002` |
+  | :--- | :--- | :--- |
+  | Valeur stockée pour `name1` | `pbkdf2:sha256:600000$<sel>$<empreinte>` | `pass1` (en clair, démonstration) |
+  | Connexion avec le bon / un mauvais mot de passe | Acceptée / refusée | Acceptée / refusée |
+  | Inscription d'un nouvel utilisateur, puis connexion | OK, mot de passe stocké haché | OK, stocké en clair |
+  | Changement de mot de passe, puis connexion avec l'ancien / le nouveau | Refusée / acceptée, nouveau mot de passe haché | Refusée / acceptée |
+
+#### Limites
+
+- **Pas de migration des bases existantes.** Une base créée avant la correction contient des mots de passe en clair, qui ne correspondent plus à aucune empreinte : la connexion échoue jusqu'au prochain `/createdb`. Sans volume Docker, la base est de toute façon recréée avec le conteneur.
+- **Coût de calcul.** Chaque connexion prend environ 0,3 s de calcul : c'est voulu (une attaque par force brute est ralentie d'autant), mais cela rend aussi le serveur plus sensible à un afflux de tentatives de connexion, en l'absence de limitation de débit.
+- **Énumération par le temps de réponse.** Pour un nom d'utilisateur inexistant, aucune empreinte n'est calculée : la réponse est plus rapide que pour un compte existant, ce qui permet de deviner les comptes valides malgré le message d'erreur générique.
+- **Aucune politique de mot de passe.** La longueur et la complexité ne sont pas vérifiées : `pass1` reste accepté.
+- **PBKDF2 plutôt qu'Argon2 ou scrypt**, plus résistants aux attaques sur GPU. PBKDF2 a été retenu parce qu'il est fourni par Werkzeug sans nouvelle dépendance.

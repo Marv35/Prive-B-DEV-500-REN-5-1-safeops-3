@@ -96,7 +96,7 @@ def login_user():
         jsonschema.validate(request_data, login_user_schema)
         # fetching user data if the user exists
         user = User.query.filter_by(username=request_data.get('username')).first()
-        if user and request_data.get('password') == user.password:
+        if user and user.check_password(request_data.get('password')):
             auth_token = user.encode_auth_token(user.username)
             responseObject = {
                 'status': 'success',
@@ -105,13 +105,13 @@ def login_user():
             }
             return Response(json.dumps(responseObject), 200, mimetype="application/json")
         if vuln:  # Password Enumeration
-            if user and request_data.get('password') != user.password:
+            if user and not user.check_password(request_data.get('password')):
                 return Response(error_message_helper("Password is not correct for the given username."), 200,
                                 mimetype="application/json")
             elif not user:  # User enumeration
                 return Response(error_message_helper("Username does not exist"), 200, mimetype="application/json")
         else:
-            if (user and request_data.get('password') != user.password) or (not user):
+            if (user and not user.check_password(request_data.get('password'))) or (not user):
                 return Response(error_message_helper("Username or Password Incorrect!"), 200,
                                 mimetype="application/json")
     except jsonschema.exceptions.ValidationError as exc:
@@ -198,7 +198,7 @@ def update_password(username):
                     return Response(error_message_helper("User Not Found"), 400, mimetype="application/json")
             else:
                 user = User.query.filter_by(username=resp['sub']).first()
-                user.password = request_data.get('password')
+                user.password = User.hash_password(request_data.get('password'))
                 db.session.commit()
             responseObject = {
                 'status': 'success',

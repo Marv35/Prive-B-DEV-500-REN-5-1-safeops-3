@@ -175,14 +175,17 @@ Les pipelines complets suivent les principes de moindre privilège (`GITHUB_TOKE
                                │ Si gates validés
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
-│  CD : .github/workflows/sec_cd.yml                          │
-│  ├── Build de l'image Docker (multi-stage, non-root)        │
-│  ├── Scan de vulnérabilités de l'image conteneur (Trivy)    │
-│  ├── Génération du SBOM (Syft / Trivy)                      │
-│  ├── Signature keyless & vérification (Cosign)              │
-│  └── Publication sur GHCR (Image + Attestation + SBOM)      │
+│  CD : .github/workflows/sec_cd.yml (4 jobs enchaînés)       │
+│  ├── Job 1 build-push  : build + publication GHCR (digest)  │
+│  ├── Job 2 scan-image  : scan Trivy BLOQUANT + SBOM         │
+│  ├── Job 3 sign-attest : signature keyless Cosign +         │
+│  │                       attestations SBOM, scan, SLSA      │
+│  └── Job 4 verify      : cosign verify / verify-attestation │
+│                          (lecture seule, 1 step par type)   │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+Détail des jobs, permissions et vérification manuelle : [docs/automation/sec_cd.md](docs/automation/sec_cd.md).
 
 ### 5.3 Historique des Audits et Métriques
 

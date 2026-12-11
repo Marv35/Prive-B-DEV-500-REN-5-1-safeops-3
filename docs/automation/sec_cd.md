@@ -51,10 +51,12 @@ Si `Security CI` échoue, le job `build-push` est ignoré (*skipped*) et tous le
 | :--- | :--- | :--- | :--- |
 | **1/4 `build-push`** | — (porte la condition de déclenchement) | `contents: read`, `packages: write` | Construit l'image au commit validé par la CI et la publie sur GHCR (avec provenance BuildKit) |
 | **2/4 `scan-image`** | `build-push` | `contents: read`, `packages: read` | Scanne l'image publiée, enregistre le rapport, génère le SBOM, **bloque** sur CRITICAL/HIGH corrigeable, archive l'artefact |
-| **3/4 `sign-attest`** | `scan-image` | `packages: write`, `id-token: write` | Signe l'image (keyless) et attache les attestations SBOM (`cyclonedx`), scan (`vuln`) et provenance (`slsaprovenance`) |
-| **4/4 `verify`** | `sign-attest` | `packages: read`, `id-token: write` | Vérifie la signature et chaque attestation dans des steps distincts, puis publie le résumé de livraison |
+| **3/4 `sign-attest`** | `build-push`, `scan-image` | `packages: write`, `id-token: write` | Signe l'image (keyless) et attache les attestations SBOM (`cyclonedx`), scan (`vuln`) et provenance (`slsaprovenance`) |
+| **4/4 `verify`** | `build-push`, `sign-attest` | `packages: read` | Vérifie la signature et chaque attestation dans des steps distincts, puis publie le résumé de livraison |
 
 Séparer les jobs permet de donner à chacun **uniquement les droits dont il a besoin** (seul `sign-attest` écrit sur le registre et obtient l'identité OIDC pour signer/attester ; `verify` lit l'image en lecture seule avec `packages: read`), d'isoler la vérification de la signature et de voir immédiatement quel job a échoué.
+
+`sign-attest` et `verify` déclarent aussi `build-push` dans leurs `needs` : GitHub n'expose que les `outputs` des jobs **directement** listés dans `needs`. Sans cela, le digest et le nom de l'image sont vides et `cosign` reçoit la référence `@` (correction de l'issue #71).
 
 ### 2.2 Les étapes de sécurité
 
@@ -66,8 +68,8 @@ Séparer les jobs permet de donner à chacun **uniquement les droits dont il a b
 | **Rapport de scan complet** (`scan-image`) | Conserver un rapport horodaté de **toutes** les vulnérabilités de l'image | Trivy (`aquasecurity/setup-trivy` `v0.3.1`, `version: v0.77.0`), `trivy image --format json`, puis `trivy convert --format table` | Non bloquant (`--exit-code 0`) : le rapport existe même si le gate échoue |
 | **SBOM** (`scan-image`) | Produire la nomenclature logicielle de l'image au format CycloneDX | `trivy image --format cyclonedx` | Fichier `sbom-<TS>.cdx.json` |
 | **Gate de vulnérabilités** (`scan-image`) | Bloquer toute CVE critique ou haute **corrigeable** | `trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1` | **Bloquant** : interrompt le workflow avant la signature et les attestations |
-| **Signature** (`sign-attest`) | Garantir l'authenticité et l'intégrité de l'image sans clé privée statique | Cosign (`sigstore/cosign-installer` `v4.1.4`), `cosign sign --yes` en mode *keyless* OIDC | Step dédié |
-| **Attestations** (`sign-attest`) | Lier cryptographiquement le SBOM (`cyclonedx`), le rapport de scan (`vuln`) et la provenance (`slsaprovenance`) à l'image | `cosign attest --yes --type <cyclonedx\|vuln\|slsaprovenance>` | Un step dédié par type d'attestation |
+| **Signature** (`sign-attest`) | Garantir l'authenticité et l'intégrité de l'image sans clé privée statique | Cosign (`sigstore/cosign-installer` `v4.1.4`), `cosign sign --yes` en mode *keyless* OIDC | Step dédié, 3 tentatives (attente 30 s puis 60 s) |
+| **Attestations** (`sign-attest`) | Lier cryptographiquement le SBOM (`cyclonedx`), le rapport de scan (`vuln`) et la provenance (`slsaprovenance`) à l'image | `cosign attest --yes --type <cyclonedx\|vuln\|slsaprovenance>` | Un step dédié par type d'attestation, 3 tentatives chacun |
 | **Vérification de la signature** (`verify`) | Contrôler le certificat, l'émetteur et l'identité du workflow signataire | `cosign verify` | **Bloquant**, dans un job et un step distincts de la signature |
 | **Vérification des attestations** (`verify`) | Confirmer que chaque attestation (`cyclonedx`, `vuln`, `slsaprovenance`) est présente dans GHCR et signée par l'identité attendue | `cosign verify-attestation --type <type>` | **Bloquant**, un step distinct par type d'attestation |
 
@@ -86,6 +88,12 @@ Avec le déclencheur `workflow_run`, `github.sha` désigne la **tête de `main` 
 ### Pourquoi `cosign attest` plutôt que `cosign attach sbom`
 
 `cosign attach sbom` est déprécié dans les versions récentes de Cosign et attache le fichier **sans signature cryptographique**. `cosign attest --type cyclonedx --predicate "$SBOM_FILE"`, suivi de `cosign verify-attestation`, garantit que le SBOM est signé par l'identité OIDC du workflow GitHub Actions et vérifiable par tout consommateur de l'image.
+
+### Pourquoi 3 tentatives pour la signature et les attestations
+
+La signature et chaque attestation sont inscrites dans **Rekor**, le journal de transparence public de Sigstore. Ce service renvoie parfois des erreurs `500` passagères (constaté le 2026-12-11 : `unexpected result from transparency log`), qui faisaient échouer toute la CD alors que l'image était saine. Chaque commande `cosign sign` / `cosign attest` est donc retentée jusqu'à 3 fois (attente de 30 s puis 60 s), avec un avertissement visible dans le run à chaque échec. Après 3 échecs, le step échoue : la CD reste bloquante, une image n'est jamais livrée sans signature ni attestations.
+
+**Limite :** la CD dépend de la disponibilité de Sigstore (Fulcio, Rekor). Une panne longue bloque la livraison.
 
 ### Pourquoi séparer `sign-attest` et `verify` (et un step par type)
 

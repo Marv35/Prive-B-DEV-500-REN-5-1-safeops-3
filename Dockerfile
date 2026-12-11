@@ -53,7 +53,8 @@ COPY --from=builder /opt/venv /opt/venv
 WORKDIR /vampi
 
 # Le code appartient à root et reste en lecture seule pour l'utilisateur vampi.
-# Seul le dossier database/ (base SQLite créée par /createdb) lui est accessible en écriture.
+# Seul le dossier database/ (base SQLite créée au démarrage, réinitialisable par /createdb)
+# lui est accessible en écriture.
 COPY . .
 RUN chown vampi:vampi database \
  && chmod 0750 database
@@ -80,6 +81,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 #   Les compteurs de limitation de débit (Flask-Limiter, en mémoire) sont ainsi
 #   partagés : avec 2 processus, chacun aurait ses propres compteurs et les limites
 #   de /users/v1/login seraient en pratique doublées.
+# Point d'entrée (issue #62) : initialise la base SQLite si elle n'existe pas, puis
+# remplace son propre processus par la commande CMD ci-dessous (gunicorn reste le PID 1).
+# Sans lui, GET /users/v1 et /books/v1 renvoient 500 tant que /createdb n'a pas été appelé.
+ENTRYPOINT ["python", "/vampi/docker_entrypoint.py"]
+
 CMD ["gunicorn", \
      "--bind", "0.0.0.0:5000", \
      "--workers", "1", \

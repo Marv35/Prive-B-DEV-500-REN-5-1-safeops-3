@@ -37,7 +37,7 @@ Ce dépôt héberge le projet **SafeOps**, dont l'objectif est d'industrialiser 
        ▼
 [Connexion + Flask (Port 5000 interne)] ──► Validation de schéma (openapi_specs / jsonschema)
        │
-       ├──► GET /createdb ───────────────► Initialisation et peuplement de la base
+       ├──► GET /createdb ───────────────► Réinitialisation de la base (créée au démarrage)
        ├──► /users/v1/* ─────────────────► Gestion des comptes & émission JWT (POST /users/v1/login)
        └──► /books/v1/* ─────────────────► Gestion des livres et secrets associés (protégé par JWT)
                  │
@@ -52,7 +52,7 @@ Ce dépôt héberge le projet **SafeOps**, dont l'objectif est d'industrialiser 
 ### 2.3 Points d'Exposition et Vulnérabilités Connues (OWASP API Top 10)
 
 - **Endpoints principaux :**
-  - `GET /` et `GET /createdb` (initialisation obligatoire de la base de données).
+  - `GET /` et `GET /createdb` (réinitialisation de la base ; elle est créée automatiquement au démarrage du conteneur).
   - `GET /ui/` (interface Swagger UI).
   - `GET /me`, `GET /users/v1`, `GET /users/v1/_debug`, `POST /users/v1/register`, `POST /users/v1/login`, `GET /users/v1/{username}`, `PUT /users/v1/{username}/email`, `PUT /users/v1/{username}/password`, `DELETE /users/v1/{username}`.
   - `GET /books/v1`, `POST /books/v1`, `GET /books/v1/{book}`.
@@ -75,7 +75,7 @@ Les failles que VAmPI corrige déjà lui-même avec `vulnerable=0` (injection SQ
 | Débogueur Werkzeug actif avec `python app.py` | Désactivé par défaut, écoute sur `127.0.0.1` | [SECURITY.md](SECURITY.md) §4.4 |
 | Force brute sur `POST /users/v1/login` | 5 essais par minute et par compte, 10 par adresse IP (`429` au-delà) | [SECURITY.md](SECURITY.md) §4.5 |
 
-Failles conservées volontairement sur `5001`, avec leur justification dans [SECURITY.md](SECURITY.md) : `GET /users/v1` reste public (utilisé pour vérifier le démarrage), ainsi que `GET /createdb` (en attente d'une décision commune avec l'initialisation automatique de la base).
+Failles conservées volontairement sur `5001`, avec leur justification dans [SECURITY.md](SECURITY.md) : `GET /users/v1` reste public (utilisé pour vérifier le démarrage), ainsi que `GET /createdb`, gardé comme commande de réinitialisation de la base.
 
 ---
 
@@ -123,14 +123,30 @@ docker compose up -d --build
 
 # Vérifier l'état des conteneurs et l'isolation réseau
 docker compose ps
-docker network inspect b-dev-500-ren-5-1-safeops-3_net-vampi-secure
-docker network inspect b-dev-500-ren-5-1-safeops-3_net-vampi-vulnerable
+docker network inspect safeops_net-vampi-secure
+docker network inspect safeops_net-vampi-vulnerable
 
 # Arrêter et nettoyer les conteneurs et réseaux
 docker compose down
 ```
 
-> **Initialisation requise :** Avant toute requête métier, appeler `GET /createdb` sur l'instance ciblée (`http://127.0.0.1:5001/createdb` ou `http://127.0.0.1:5002/createdb`) pour créer les tables et peupler la base SQLite.
+Le nom de projet Compose est fixé à `safeops` (`name:` en tête de `docker-compose.yaml`) : les noms des réseaux ne dépendent pas du dossier dans lequel le dépôt a été cloné.
+
+> **Base de données :** elle est créée et peuplée automatiquement au démarrage de chaque conteneur (comptes `name1`, `name2` et `admin`), par le point d'entrée `docker_entrypoint.py`. Un redémarrage la conserve. Pour revenir aux données de départ : `GET /createdb` sur l'instance ciblée (`http://127.0.0.1:5001/createdb` ou `http://127.0.0.1:5002/createdb`).
+
+#### Vérifier en 30 secondes
+
+Après `docker compose up -d --build`, attendre quelques secondes que les conteneurs démarrent, puis :
+
+| Commande | Réponse attendue |
+| :--- | :--- |
+| `docker compose ps` | `vampi-secure` et `vampi-vulnerable` : `Up` puis `(healthy)` après environ 30 s |
+| `docker compose exec vampi-secure whoami` | `vampi` (le conteneur ne tourne pas en root) |
+| `curl -s http://127.0.0.1:5001/` | JSON contenant `"vulnerable":0` (instance sécurisée) |
+| `curl -s http://127.0.0.1:5002/` | JSON contenant `"vulnerable":1` (instance vulnérable) |
+| `curl -s http://127.0.0.1:5001/users/v1` | `{"users":[...]}` avec `name1`, `name2`, `admin` (même résultat sur `5002`) |
+| `docker network inspect safeops_net-vampi-secure --format '{{range .Containers}}{{.Name}}{{end}}'` | `vampi-secure` (seul conteneur sur ce réseau) |
+| `docker compose logs \| grep -c '" 500 '` | `0` (aucune erreur serveur) |
 
 ---
 

@@ -11,6 +11,7 @@
 !requirements.txt
 !app.py
 !config.py
+!docker_entrypoint.py
 !api_views/
 !models/
 !database/__init__.py

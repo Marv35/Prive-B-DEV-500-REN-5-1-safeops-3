@@ -276,7 +276,7 @@ Corrections réalisées dans le cadre de l'issue #17. Elles s'appliquent **uniqu
 **Failles conservées volontairement sur l'instance sécurisée :**
 
 - `GET /users/v1` reste public : la procédure de démarrage à froid (issue C1) l'utilise pour vérifier que l'application répond (voir les limites de la section 4.2) ;
-- `GET /createdb` reste accessible sans authentification : n'importe qui peut réinitialiser la base. Sa protection dépend de l'initialisation automatique de la base prévue par l'issue C1, qui garde `/createdb` comme commande de réinitialisation dans le README ; elle sera décidée avec cette issue.
+- `GET /createdb` reste accessible sans authentification : n'importe qui peut réinitialiser la base. Depuis l'issue #62, la base est créée automatiquement au démarrage du conteneur (`docker_entrypoint.py`) et `/createdb` n'est plus nécessaire au démarrage. Il est gardé comme commande de réinitialisation, documentée dans le README : le protéger (jeton administrateur) empêcherait de revenir aux données de départ sans redémarrer le conteneur.
 
 ### 4.1 Clé de signature des JWT
 
@@ -385,7 +385,7 @@ Ne plus stocker ni comparer les mots de passe en clair. Dans VAmPI d'origine, la
 
 #### Limites
 
-- **Pas de migration des bases existantes.** Une base créée avant la correction contient des mots de passe en clair, qui ne correspondent plus à aucune empreinte : la connexion échoue jusqu'au prochain `/createdb`. Sans volume Docker, la base est de toute façon recréée avec le conteneur.
+- **Pas de migration des bases existantes.** Une base créée avant la correction contient des mots de passe en clair, qui ne correspondent plus à aucune empreinte : la connexion échoue jusqu'au prochain `/createdb`. Sans volume Docker, la base est de toute façon recréée (et peuplée automatiquement depuis l'issue #62) avec le conteneur.
 - **Coût de calcul.** Chaque connexion prend environ 0,3 s de calcul : c'est voulu (une attaque par force brute est ralentie d'autant), mais cela rend aussi le serveur plus sensible à un afflux de tentatives de connexion, en l'absence de limitation de débit.
 - **Énumération par le temps de réponse.** Pour un nom d'utilisateur inexistant, aucune empreinte n'est calculée : la réponse est plus rapide que pour un compte existant, ce qui permet de deviner les comptes valides malgré le message d'erreur générique.
 - **Aucune politique de mot de passe.** La longueur et la complexité ne sont pas vérifiées : `pass1` reste accepté.

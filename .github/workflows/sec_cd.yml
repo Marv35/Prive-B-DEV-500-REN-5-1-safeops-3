@@ -217,27 +217,60 @@ jobs:
       - name: Signer l'image (keyless)
         run: |
           set -euo pipefail
-          cosign sign --yes "$IMAGE_REF"
+          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
+          for attempt in 1 2 3; do
+            if cosign sign --yes "$IMAGE_REF"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Signature : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
+              exit 1
+            fi
+            echo "::warning::Signature : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
 
       - name: Attester le SBOM CycloneDX
         run: |
           set -euo pipefail
           SBOM_FILE=$(ls reports/cd/sbom-*.cdx.json | head -n 1)
           test -n "$SBOM_FILE"
-          cosign attest --yes \
-            --type cyclonedx \
-            --predicate "$SBOM_FILE" \
-            "$IMAGE_REF"
+          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
+          for attempt in 1 2 3; do
+            if cosign attest --yes \
+              --type cyclonedx \
+              --predicate "$SBOM_FILE" \
+              "$IMAGE_REF"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Attestation cyclonedx : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
+              exit 1
+            fi
+            echo "::warning::Attestation cyclonedx : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
 
       - name: Attester le rapport de scan Trivy
         run: |
           set -euo pipefail
           SCAN_FILE=$(ls reports/cd/trivy-image-*.json | head -n 1)
           test -n "$SCAN_FILE"
-          cosign attest --yes \
-            --type vuln \
-            --predicate "$SCAN_FILE" \
-            "$IMAGE_REF"
+          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
+          for attempt in 1 2 3; do
+            if cosign attest --yes \
+              --type vuln \
+              --predicate "$SCAN_FILE" \
+              "$IMAGE_REF"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Attestation vuln : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
+              exit 1
+            fi
+            echo "::warning::Attestation vuln : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
 
       - name: Extraire et attester la provenance SLSA
         run: |
@@ -250,10 +283,21 @@ jobs:
             echo "::error::Provenance introuvable pour $IMAGE_REF"
             exit 1
           fi
-          cosign attest --yes \
-            --type slsaprovenance \
-            --predicate "$PROV_FILE" \
-            "$IMAGE_REF"
+          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
+          for attempt in 1 2 3; do
+            if cosign attest --yes \
+              --type slsaprovenance \
+              --predicate "$PROV_FILE" \
+              "$IMAGE_REF"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Attestation slsaprovenance : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
+              exit 1
+            fi
+            echo "::warning::Attestation slsaprovenance : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
 
   # Job 4 : vérifie la signature et chaque attestation dans des steps séparés, en lecture seule
   verify:
@@ -261,9 +305,9 @@ jobs:
     needs: [build-push, sign-attest] # build-push requis pour lire ses outputs (digest, image_repo, sha, tags)
     runs-on: [self-hosted]
     timeout-minutes: 10
+    # Lecture seule : cosign verify n'a pas besoin de jeton OIDC (il vérifie le certificat stocké)
     permissions:
       packages: read
-      id-token: write
     env:
       IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
       IDENTITY_REGEXP: '^https://github\.com/${{ github.repository }}/\.github/workflows/sec_cd\.yml@refs/heads/.+$'

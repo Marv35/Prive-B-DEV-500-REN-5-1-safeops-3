@@ -1,3 +1,8 @@
+# Nom de projet fixe (issue #62) : sans lui, Compose préfixe les réseaux et volumes par le
+# nom du dossier cloné. Les réseaux s'appellent ainsi toujours safeops_net-vampi-secure et
+# safeops_net-vampi-vulnerable, quel que soit le dossier.
+name: safeops
+
 services:
   vampi-secure:
     build:

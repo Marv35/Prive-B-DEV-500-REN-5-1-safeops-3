@@ -37,7 +37,7 @@ Ce document décrit les modifications apportées au [Dockerfile](../../Dockerfil
 
 - L'utilisateur `vampi` est créé avec un UID fixe (`10001`), pour des droits prévisibles sur l'hôte et dans les volumes.
 - Le code appartient à `root` : si l'application est compromise (injection SQL, débogueur Werkzeug...), l'attaquant ne peut ni modifier le code ni installer de paquet.
-- Seul `database/`, où `/createdb` crée la base SQLite, est accessible en écriture à `vampi`.
+- Seul `database/`, où la base SQLite est créée au démarrage (`docker_entrypoint.py`, issue #62) et réinitialisée par `/createdb`, est accessible en écriture à `vampi`.
 
 ### 2.3 Multi-stage build
 

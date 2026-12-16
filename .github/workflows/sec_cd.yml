@@ -102,7 +102,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Job 2 : scanne l'image publiée (bloquant), écrit les rapports horodatés et génère le SBOM
+  # Job 2 : scanne l'image publiée, écrit les rapports horodatés, génère le SBOM, archive puis applique la gate
   scan-image:
     name: "2/4 Scan de l'image publiée et génération du SBOM"
     needs: build-push
@@ -111,6 +111,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+    outputs:
+      ts: ${{ steps.ts.outputs.ts }}
     env:
       IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
     steps:
@@ -137,10 +139,11 @@ jobs:
         id: ts
         run: |
           set -euo pipefail
-          echo "ts=$(date -u +%Y%m%dT%H%M%SZ)" >> "$GITHUB_OUTPUT"
+          TS=$(date -u +%Y%m%dT%H%M%SZ)
+          echo "ts=${TS}" >> "$GITHUB_OUTPUT"
           mkdir -p reports/cd
 
-      - name: Enregistrer le rapport de scan complet de l'image
+      - name: Scanner l'image et générer les rapports horodatés (JSON, TXT, cosign-vuln)
         env:
           TS: ${{ steps.ts.outputs.ts }}
         run: |
@@ -154,6 +157,10 @@ jobs:
             --format table \
             --output "reports/cd/trivy-image-${TS}.txt" \
             "reports/cd/trivy-image-${TS}.json"
+          trivy convert \
+            --format cosign-vuln \
+            --output "reports/cd/trivy-image-${TS}.vuln.json" \
+            "reports/cd/trivy-image-${TS}.json"
 
       - name: Générer le SBOM CycloneDX
         env:
@@ -165,23 +172,42 @@ jobs:
             --output "reports/cd/sbom-${TS}.cdx.json" \
             "$IMAGE_REF"
 
-      - name: Bloquer sur les vulnérabilités CRITICAL et HIGH corrigeables
-        run: |
-          set -euo pipefail
-          trivy image \
-            --exit-code 1 \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            "$IMAGE_REF"
+      - name: Publier l'artefact de scan horodaté (JSON + TXT)
+        if: ${{ !cancelled() }}
+        env:
+          TS: ${{ steps.ts.outputs.ts }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-image-${{ env.TS }}
+          path: |
+            reports/cd/trivy-image-${{ env.TS }}.json
+            reports/cd/trivy-image-${{ env.TS }}.txt
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Archiver les rapports et le SBOM en artefact
-        if: ${{ always() }}
+      - name: Archiver tous les rapports et le SBOM en artefact global
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cd-reports-${{ github.run_id }}
           path: reports/cd/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Gate - bloquer sur les vulnérabilités CRITICAL et HIGH corrigeables
+        if: ${{ !cancelled() }}
+        env:
+          TS: ${{ steps.ts.outputs.ts }}
+        run: |
+          set -euo pipefail
+          F="reports/cd/trivy-image-${TS}.json"
+          COUNT=$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity=="CRITICAL" or .Severity=="HIGH") and (.FixedVersion // "") != "")] | length' "$F")
+          if [ "$COUNT" -gt 0 ]; then
+            jq -r '.Results[]?.Vulnerabilities[]? | select((.Severity=="CRITICAL" or .Severity=="HIGH") and (.FixedVersion // "") != "") | "::error title=Trivy CD Gate::\(.Severity) \(.VulnerabilityID) sur \(.PkgName) (\(.InstalledVersion) -> \(.FixedVersion))"' "$F"
+            echo "::error::Gate Trivy CD échouée : ${COUNT} vulnérabilité(s) CRITICAL/HIGH corrigeable(s) détectée(s) dans ${IMAGE_REF}"
+            exit 1
+          fi
+          echo "Gate Trivy CD OK : aucune vulnérabilité CRITICAL/HIGH corrigeable."
 
   # Job 3 : signe l'image et attache les attestations (SBOM, rapport de scan, provenance)
   sign-attest:
@@ -217,60 +243,27 @@ jobs:
       - name: Signer l'image (keyless)
         run: |
           set -euo pipefail
-          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
-          for attempt in 1 2 3; do
-            if cosign sign --yes "$IMAGE_REF"; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "::error::Signature : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
-              exit 1
-            fi
-            echo "::warning::Signature : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
-            sleep $((attempt * 30))
-          done
+          cosign sign --yes "$IMAGE_REF"
 
       - name: Attester le SBOM CycloneDX
         run: |
           set -euo pipefail
           SBOM_FILE=$(ls reports/cd/sbom-*.cdx.json | head -n 1)
           test -n "$SBOM_FILE"
-          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
-          for attempt in 1 2 3; do
-            if cosign attest --yes \
-              --type cyclonedx \
-              --predicate "$SBOM_FILE" \
-              "$IMAGE_REF"; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "::error::Attestation cyclonedx : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
-              exit 1
-            fi
-            echo "::warning::Attestation cyclonedx : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
-            sleep $((attempt * 30))
-          done
+          cosign attest --yes \
+            --type cyclonedx \
+            --predicate "$SBOM_FILE" \
+            "$IMAGE_REF"
 
       - name: Attester le rapport de scan Trivy
         run: |
           set -euo pipefail
-          SCAN_FILE=$(ls reports/cd/trivy-image-*.json | head -n 1)
+          SCAN_FILE=$(ls reports/cd/trivy-image-*.vuln.json | head -n 1)
           test -n "$SCAN_FILE"
-          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
-          for attempt in 1 2 3; do
-            if cosign attest --yes \
-              --type vuln \
-              --predicate "$SCAN_FILE" \
-              "$IMAGE_REF"; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "::error::Attestation vuln : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
-              exit 1
-            fi
-            echo "::warning::Attestation vuln : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
-            sleep $((attempt * 30))
-          done
+          cosign attest --yes \
+            --type vuln \
+            --predicate "$SCAN_FILE" \
+            "$IMAGE_REF"
 
       - name: Extraire et attester la provenance SLSA
         run: |
@@ -283,7 +276,7 @@ jobs:
             echo "::error::Provenance introuvable pour $IMAGE_REF"
             exit 1
           fi
-          # Rekor (journal public Sigstore) renvoie parfois des erreurs 500 passagères : 3 tentatives
+          # Rekor peut renvoyer des erreurs 500 passagères : 3 tentatives avec backoff
           for attempt in 1 2 3; do
             if cosign attest --yes \
               --type slsaprovenance \
@@ -302,10 +295,9 @@ jobs:
   # Job 4 : vérifie la signature et chaque attestation dans des steps séparés, en lecture seule
   verify:
     name: "4/4 Vérification de la signature et des attestations"
-    needs: [build-push, sign-attest] # build-push requis pour lire ses outputs (digest, image_repo, sha, tags)
+    needs: [build-push, scan-image, sign-attest] # build-push et scan-image requis pour lire leurs outputs (digest, image_repo, sha, tags, ts)
     runs-on: [self-hosted]
     timeout-minutes: 10
-    # Lecture seule : cosign verify n'a pas besoin de jeton OIDC (il vérifie le certificat stocké)
     permissions:
       packages: read
     env:
@@ -361,6 +353,6 @@ jobs:
             echo "- Commit validé par la CI : \`${{ needs.build-push.outputs.sha }}\`"
             echo "- Image : \`${IMAGE_REF}\`"
             echo "- Tags : \`${{ needs.build-push.outputs.tags }}\`"
-            echo "- Artefact : \`cd-reports-${{ github.run_id }}\` (rétention 7 jours)"
+            echo "- Artefacts : \`trivy-image-${{ needs.scan-image.outputs.ts }}\` et \`cd-reports-${{ github.run_id }}\` (rétention 7 jours)"
             echo "- Vérifications Cosign : signature + attestations \`cyclonedx\`, \`vuln\` et \`slsaprovenance\` validées"
           } >> "$GITHUB_STEP_SUMMARY"

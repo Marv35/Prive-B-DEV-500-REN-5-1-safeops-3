@@ -120,3 +120,25 @@ Le point d'entrée est `config:vuln_app` et non `app:vuln_app` : importer `app.p
 - La trace complète de l'erreur reste écrite dans les **logs** du conteneur (`docker logs`). C'est utile pour le diagnostic, mais quiconque a accès au démon Docker peut la lire.
 - La limitation à `127.0.0.1` empêche l'accès depuis le réseau. Elle ne protège pas contre un autre programme local ou un autre utilisateur de la machine.
 - La base SQLite reste dans la couche en écriture du conteneur : elle est perdue à chaque recréation, et `/createdb` doit être rappelé.
+
+
+## 6. Correctif : vulnérabilités critiques Alpine (`krb5-libs` et `sqlite-libs`)
+
+### 6.1 Constat
+
+- Lors de l'étape `2/4 Scan de l'image publiée et génération du SBOM` (`Gate - bloquer sur les vulnérabilités CRITICAL et HIGH corrigeables`), Trivy a bloqué le pipeline (`exit code 1`) sur deux vulnérabilités `CRITICAL` corrigeables dans l'image Alpine :
+  - `CVE-2026-137717` sur `krb5-libs` (`1.22.3-r0` -> `1.22.4-r0`)
+  - `CVE-2026-119586` sur `sqlite-libs` (`3.54.1-r0` -> `3.54.1-r1`)
+
+### 6.2 Correction
+
+| Fichier | Modification |
+| :--- | :--- |
+| [Dockerfile](../../Dockerfile) | Rafraîchissement de l'index (`apk update`) et installation/mise à jour explicite de `krb5-libs=1.22.4-r0` et `sqlite-libs=3.54.1-r1` via `apk add --no-cache` dans le bloc `RUN` système |
+
+### 6.3 Vérifications
+
+| Vérification | Résultat |
+| :--- | :--- |
+| Build de l'image Docker | `krb5-libs` (`1.22.4-r0`) et `sqlite-libs` (`3.54.1-r1`) installés sans erreur |
+| Workflow `sec_cd.yml` (étape 2 Trivy gate) | Aucune vulnérabilité `CRITICAL` ou `HIGH` corrigeable bloquante sur ces paquets |

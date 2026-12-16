@@ -1,16 +1,20 @@
 # CI de sécurité (issue #13)
 #
 # - Secret scanning : Gitleaks sur tout l'historique Git      -> BLOQUANT
-# - SAST            : Semgrep (règles publiques + .semgrep/)    -> non bloquant
-# - SCA             : Trivy, via le workflow réutilisable          -> non bloquant
+# - SAST            : Semgrep (règles publiques + .semgrep/)    -> BLOQUANT (issue #58) :
+#                     en PR, toute nouvelle faille introduite par la PR ;
+#                     sur main, tout résultat de sévérité ERROR
+# - SCA             : Trivy, via le workflow réutilisable          -> BLOQUANT sur
+#                     CRITICAL/HIGH corrigeables (issue #14)
 #                     trivy_scan.yml (issue #9) : dépôt + image Docker
 # - Métriques       : tableau par sévérité dans le résumé du workflow
 #
 # Runner : self-hosted sur le dépôt Epitech (exigence du sujet), ubuntu-latest
 # ailleurs (dépôt miroir de l'issue #30, qui n'a pas de runner self-hosted).
 #
-# Les vulnérabilités de VAmPI sont volontaires : elles sont signalées mais ne
-# bloquent pas la CI. Un secret commité, lui, est une erreur de l'équipe.
+# Les vulnérabilités de VAmPI sont volontaires : elles sont signalées dans les
+# rapports, et annotées « nosemgrep » avec une justification là où Semgrep les
+# détecte. La CI bloque ce qui est nouveau, pas cette base volontaire.
 #
 # Sécurité du workflow :
 # - aucune permission par défaut, `contents: read` accordé job par job ;
@@ -95,9 +99,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout
+      - name: Checkout (historique complet, pour comparer au commit de base de la PR)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Installer Python
@@ -113,14 +118,16 @@ jobs:
             "semgrep==${SEMGREP_VERSION}"
           echo "$RUNNER_TEMP/semgrep-venv/bin" >> "$GITHUB_PATH"
 
-      - name: Analyser le code
+      - name: Analyser le code (rapport complet)
         env:
           SEMGREP_SEND_METRICS: "off"
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/sec-reports"
           # p/default + p/python : règles publiques ; .semgrep/ : règles adaptées à VAmPI.
-          # Sans --error, les résultats ne font pas échouer le job (non bloquant).
+          # Exclusions : .semgrepignore (chacune justifiée).
+          # Ce step produit le rapport complet et ne bloque pas sur les résultats :
+          # le blocage est fait par les deux steps « Gate » ci-dessous.
           # Une erreur de l'outil lui-même (règles introuvables...) le fait échouer.
           semgrep scan --metrics=off \
             --config p/default --config p/python --config .semgrep/ \
@@ -128,6 +135,41 @@ jobs:
             --sarif-output="$RUNNER_TEMP/sec-reports/semgrep.sarif" \
             --text-output="$RUNNER_TEMP/sec-reports/semgrep.txt" \
             .
+
+      # En PR : seuls les résultats introduits par la PR font échouer le job.
+      # --baseline-commit compare au commit de base de la PR : les failles déjà
+      # présentes sur main (failles volontaires de VAmPI) ne bloquent pas.
+      - name: Gate - nouvelles failles introduites par la PR
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          SEMGREP_SEND_METRICS: "off"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if semgrep scan --metrics=off --error \
+              --baseline-commit "$BASE_SHA" \
+              --config p/default --config p/python --config .semgrep/ \
+              .; then
+            echo "**Gate Semgrep (PR) : OK, aucune nouvelle faille par rapport à \`${BASE_SHA:0:7}\`**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**Gate Semgrep (PR) : ECHEC, la PR introduit au moins une nouvelle faille (détail dans le log du step)**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      # Sur main (push, lancement manuel) : tout résultat de sévérité ERROR bloque.
+      # Calculé sur le rapport JSON du step précédent, sans relancer l'analyse.
+      - name: Gate - sévérité ERROR
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          F="$RUNNER_TEMP/sec-reports/semgrep.json"
+          N=$(jq '[.results[] | select(.extra.severity == "ERROR")] | length' "$F")
+          if [ "$N" -gt 0 ]; then
+            jq -r '.results[] | select(.extra.severity == "ERROR") | "::error file=\(.path),line=\(.start.line),title=Semgrep::\(.check_id)"' "$F"
+            echo "**Gate Semgrep (main) : ECHEC, $N résultat(s) de sévérité ERROR**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "**Gate Semgrep (main) : OK, aucun résultat de sévérité ERROR**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publier le rapport
         if: ${{ !cancelled() }}

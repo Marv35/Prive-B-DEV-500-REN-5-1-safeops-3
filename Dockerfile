@@ -44,6 +44,7 @@ ENV PATH="/opt/venv/bin:${PATH}" \
 # 3. Retire pip/setuptools/wheel de l'image de base : rien ne doit pouvoir
 #    installer de paquet dans l'image finale.
 RUN apk upgrade --no-cache \
+ && apk add --no-cache krb5-libs=1.22.4-r0 sqlite-libs=3.54.1-r1 \
  && addgroup -S -g 10001 vampi \
  && adduser -S -D -H -u 10001 -G vampi -s /sbin/nologin vampi \
  && python -m pip uninstall -y pip setuptools wheel

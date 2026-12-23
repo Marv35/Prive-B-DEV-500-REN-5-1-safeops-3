@@ -37,4 +37,4 @@ if __name__ == '__main__':
     init_db_if_missing()
     # exec : gunicorn devient le processus principal (PID 1) et reçoit directement
     # les signaux d'arrêt de Docker (docker compose stop/down).
-    os.execvp(sys.argv[1], sys.argv[1:])
+    os.execvp(sys.argv[1], sys.argv[1:])  # nosemgrep: dangerous-os-exec-tainted-env-args -- arguments fixés par le CMD du Dockerfile (gunicorn ...), jamais par une entrée utilisateur

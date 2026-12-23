@@ -18,10 +18,10 @@ Ce document décrit le workflow de sécurité exécuté par GitHub Actions sur l
  ┌────────────────────┐  ┌─────────────────┐  ┌─────────────────┐
  │ secret-scan        │  │ sast            │  │ sca             │   (en parallèle)
  │ Gitleaks           │  │ Semgrep         │  │ trivy_scan.yml  │
- │ BLOQUANT           │  │ non bloquant    │  │ dépôt + image   │
- │                    │  │                 │  │ BLOQUANT si     │
- │                    │  │                 │  │ CRIT/HIGH       │
- │                    │  │                 │  │ corrigeable     │
+ │ BLOQUANT           │  │ BLOQUANT :      │  │ dépôt + image   │
+ │                    │  │ PR : nouvelles  │  │ BLOQUANT si     │
+ │                    │  │ failles ; main :│  │ CRIT/HIGH       │
+ │                    │  │ sévérité ERROR  │  │ corrigeable     │
  └─────────┬──────────┘  └────────┬────────┘  └────────┬────────┘
            └──────────────────────┼────────────────────┘
                                   ▼
@@ -38,7 +38,7 @@ Ce document décrit le workflow de sécurité exécuté par GitHub Actions sur l
 | Job | Objectif | Outil et version | Périmètre | Politique |
 | :--- | :--- | :--- | :--- | :--- |
 | `secret-scan` | Détecter un secret (clé, token, mot de passe) commité | Gitleaks `8.30.1` (même version que le hook pre-commit) | **Tout l'historique Git** (`fetch-depth: 0`) | **Bloquant** : un secret fait échouer la CI |
-| `sast` | Détecter des failles dans le code source | Semgrep `1.188.0`, règles `p/default`, `p/python` et [.semgrep/](../../.semgrep/vampi-rules.yml) | Code Python, YAML, workflows | Non bloquant |
+| `sast` | Détecter des failles dans le code source | Semgrep `1.188.0`, règles `p/default`, `p/python` et [.semgrep/](../../.semgrep/vampi-rules.yml) | Code Python, YAML, workflows (exclusions : [.semgrepignore](../../.semgrepignore)) | **Bloquant** (issue #58) : nouvelles failles en PR, sévérité `ERROR` sur `main` |
 | `sca` | Détecter des dépendances vulnérables, des secrets dans les fichiers et des erreurs de configuration | Trivy `0.77.0` via le workflow réutilisable [trivy_scan.yml](../../.github/workflows/trivy_scan.yml) (issue #9) | **Dépôt** (`vuln`, `secret`, `misconfig`) et **image Docker** construite localement (`vuln`, `secret`) | **Bloquant** sur les vulnérabilités CRITICAL et HIGH ayant un correctif (issue #14) ; le reste est signalé |
 | `metrics` | Agréger les résultats par sévérité | [security_metrics.py](../../.github/scripts/security_metrics.py) | Rapports des 3 jobs | Toujours exécuté, même si un scan échoue |
 
@@ -52,7 +52,28 @@ L'issue #9 avait déjà produit un workflow Trivy complet (dépôt et image Dock
 | :--- | :--- | :--- |
 | **Secrets** (Gitleaks) | Oui, dès le premier résultat | Un secret commité n'est pas une faille de VAmPI mais une **erreur de l'équipe**, irréversible une fois poussée |
 | **Dépendances et image** (Trivy) | Oui, si une vulnérabilité **CRITICAL ou HIGH** a une **version corrigée** disponible (issue #14) | Une mise à jour suffit à la corriger : la laisser passer n'a pas de justification. Les CVE sans correctif, ou acceptées comme dette de sécurité dans `.trivyignore`, ne bloquent pas |
-| **Code source** (Semgrep) | Non | VAmPI est **volontairement vulnérable** : bloquer sur ses failles de code rendrait la CI rouge en permanence. Elles sont signalées en attendant leur correction, puis la politique pourra être durcie (`--error`) |
+| **Code source** (Semgrep) | Oui (issue #58) : en PR, toute faille **introduite par la PR** ; sur `main`, tout résultat de sévérité `ERROR` | VAmPI est **volontairement vulnérable** : bloquer sur toutes ses failles rendrait la CI rouge en permanence. La gate compare donc la PR à son commit de base, et les failles volontaires conservées sont annotées `# nosemgrep` avec leur justification |
+
+#### Fonctionnement de la gate Semgrep
+
+Le step *« Analyser le code (rapport complet) »* produit toujours les rapports JSON, SARIF et texte, sans bloquer. Deux steps décident ensuite du résultat du job :
+
+| Événement | Step | Règle |
+| :--- | :--- | :--- |
+| Pull request | *Gate - nouvelles failles introduites par la PR* | `semgrep scan --error --baseline-commit <commit de base de la PR>` : seuls les résultats absents du commit de base comptent. Le checkout récupère tout l'historique (`fetch-depth: 0`) pour disposer de ce commit |
+| Push sur `main`, lancement manuel | *Gate - sévérité ERROR* | `jq` relit `semgrep.json` : au moins un résultat `ERROR` fait échouer le job, chacun est affiché en annotation |
+
+Tests réalisés en local avant la PR (copie jetable du dépôt) :
+
+| Cas | Résultat |
+| :--- | :--- |
+| PR qui ajoute `subprocess.call(x, shell=True)` dans `api_views/` | **Échec** (`subprocess-shell-true`, nouvelle faille) |
+| PR qui ne modifie que la documentation | Succès |
+| PR qui modifie un fichier Python existant sans nouvelle faille | Succès |
+| Gate `main` sur l'état actuel du dépôt | Succès (0 résultat `ERROR`) |
+| Gate `main` avec le `subprocess.call(..., shell=True)` ajouté | **Échec** (1 résultat `ERROR`) |
+
+**Exclusions** : [.semgrepignore](../../.semgrepignore) reprend `.gitignore` et exclut `reports/` (rapports archivés) et `docs/` (extraits jamais exécutés). Dès que ce fichier existe, Semgrep n'applique plus ses exclusions par défaut : chaque ligne y est donc explicite et commentée. Les faux positifs ponctuels ne sont pas exclus par fichier, mais annotés `# nosemgrep` sur la ligne concernée.
 
 #### Fonctionnement de la gate Trivy
 
@@ -308,7 +329,7 @@ Fingerprint: cb3b8221663fd20f34c131d0b478e95accccd88a:openapi_specs/openapi3.yml
 leaks found: 1
 ```
 
-Gitleaks fonctionne par **motifs**. Un JWT a une forme très reconnaissable (il commence par `eyJ` et contient trois blocs séparés par des points), donc l'outil lève une alerte **sans savoir si le token est réel**. Semgrep le relève aussi (règle `detected-jwt-token` de `p/default`), mais sans bloquer.
+Gitleaks fonctionne par **motifs**. Un JWT a une forme très reconnaissable (il commence par `eyJ` et contient trois blocs séparés par des points), donc l'outil lève une alerte **sans savoir si le token est réel**. Semgrep le relève aussi (règle `detected-jwt-token` de `p/default`). Depuis l'issue #58, la ligne qui le **précède** porte `# nosemgrep: detected-jwt-token` : annoter la ligne du jeton elle-même créerait un nouveau commit contenant le JWT, que Gitleaks (bloquant, empreinte liée au commit d'origine) signalerait à nouveau.
 
 #### Pourquoi c'est un faux positif
 

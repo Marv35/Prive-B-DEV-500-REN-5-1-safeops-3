@@ -1,0 +1,21 @@
+# Fichiers exclus de l'analyse Semgrep (issue #58).
+#
+# Attention : dès que ce fichier existe, Semgrep n'applique plus sa liste
+# d'exclusions par défaut. Chaque exclusion est donc explicite et justifiée.
+# Les faux positifs ponctuels ne sont PAS exclus ici : ils sont annotés dans le
+# code avec « # nosemgrep: <règle> -- justification », pour rester visibles en revue.
+
+# Reprend .gitignore : environnements virtuels, caches Python, bases SQLite
+# locales, fichiers .env. Rien de tout cela n'est versionné ni livré.
+:include .gitignore
+
+# Dépendances installées localement par un outil (jamais du code du projet).
+node_modules/
+
+# Rapports de scans archivés : copies de résultats d'outils, pas du code exécuté.
+# Les analyser ferait remonter les failles qu'ils décrivent.
+reports/
+
+# Documentation : extraits de code illustratifs, jamais exécutés ni livrés dans
+# l'image (le .dockerignore ne laisse passer que le code de l'application).
+docs/

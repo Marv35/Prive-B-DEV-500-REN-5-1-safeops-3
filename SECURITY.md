@@ -250,7 +250,7 @@ Contrôler côté serveur, indépendamment des postes des collaborateurs :
 | Analyse | Outil | Périmètre | Politique |
 | :--- | :--- | :--- | :--- |
 | Secrets | Gitleaks `8.30.1` | Tout l'historique Git | **Bloquant** |
-| SAST | Semgrep `1.188.0` (`p/default`, `p/python`, [.semgrep/vampi-rules.yml](.semgrep/vampi-rules.yml)) | Code source | Signalé, non bloquant |
+| SAST | Semgrep `1.188.0` (`p/default`, `p/python`, [.semgrep/vampi-rules.yml](.semgrep/vampi-rules.yml)) | Code source (exclusions : [.semgrepignore](.semgrepignore)) | **Bloquant** (issue #58) : en PR, toute faille **nouvelle** par rapport au commit de base ; sur `main`, tout résultat de sévérité `ERROR` |
 | SCA | Trivy `0.77.0` | Dépôt (`vuln`, `secret`, `misconfig`) et image Docker | **Bloquant** sur les vulnérabilités CRITICAL et HIGH ayant un correctif ; le reste est signalé |
 
 - **Résultats** : tableau des vulnérabilités par sévérité dans le résumé de chaque exécution ; rapports JSON, SARIF et texte en artifacts (7 jours).
@@ -259,7 +259,8 @@ Contrôler côté serveur, indépendamment des postes des collaborateurs :
 
 #### Limites
 
-- **Le code source n'est pas bloqué.** Les failles de VAmPI relevées par Semgrep sont volontaires : elles sont mesurées, pas bloquées.
+- **Semgrep ne bloque que ce qui est nouveau.** En PR, une faille déjà présente sur `main` ne bloque pas (`--baseline-commit`) : les failles volontaires de VAmPI restent mesurées dans les rapports. Sur `main`, seuls les résultats `ERROR` bloquent : un `WARNING` (par exemple `workflow-run-target-code-checkout` sur `sec_cd.yml`, atténué par les conditions du job `build-push`) reste signalé.
+- **Un `# nosemgrep` désactive le blocage.** Chaque annotation doit porter le nom de la règle et une justification, validée en PR. Les résultats masqués restent consultables avec `semgrep scan --disable-nosem`.
 - **Les vulnérabilités sans correctif ne bloquent pas.** Une CVE CRITICAL ou HIGH sans version corrigée publiée passe la gate de Trivy ; elle reste visible dans les rapports.
 - **Les exceptions désactivent le blocage.** Une CVE inscrite dans `.trivyignore` ne bloque plus ; chaque exception doit avoir une date d'expiration et une entrée dans le registre (section 2.3).
 - **Runners auto-hébergés non maîtrisés.** Leur configuration et leur isolation ne sont pas contrôlées par l'équipe ; prérequis supposés : Linux x86_64, `curl`, `sha256sum`, Docker, `jq`, accès réseau.

@@ -6,6 +6,7 @@ Ce document décrit le workflow de livraison continue sécurisée exécuté par 
 
 ## 1. Vue d'ensemble
 
+
 | Élément | Valeur |
 | :--- | :--- |
 | **Fichier** | [.github/workflows/sec_cd.yml](../../.github/workflows/sec_cd.yml) |

@@ -218,6 +218,8 @@ jobs:
     permissions:
       packages: write
       id-token: write
+    outputs:
+      prov_type: ${{ steps.prov.outputs.type }}
     env:
       IMAGE_REF: ${{ needs.build-push.outputs.image_repo }}@${{ needs.build-push.outputs.digest }}
     steps:
@@ -266,29 +268,35 @@ jobs:
             "$IMAGE_REF"
 
       - name: Extraire et attester la provenance SLSA
+        id: prov
         run: |
           set -euo pipefail
           mkdir -p reports/cd/provenance
           PROV_FILE="reports/cd/provenance/slsa-provenance.json"
-          docker buildx imagetools inspect "$IMAGE_REF" --format '{{ json .Provenance }}' > "$PROV_FILE"
-          test -s "$PROV_FILE"
-          if [ "$(cat "$PROV_FILE")" = "null" ] || [ "$(cat "$PROV_FILE")" = "{}" ]; then
-            echo "::error::Provenance introuvable pour $IMAGE_REF"
+          docker buildx imagetools inspect "$IMAGE_REF" --format '{{ json .Provenance.SLSA }}' > "$PROV_FILE"
+          # Le type Cosign doit correspondre à la version SLSA produite par BuildKit, sinon Cosign signe un contenu vide
+          if jq -e '(.buildDefinition.buildType // "") != ""' "$PROV_FILE" > /dev/null; then
+            PROV_TYPE=slsaprovenance1 # SLSA v1
+          elif jq -e '(.buildType // "") != ""' "$PROV_FILE" > /dev/null; then
+            PROV_TYPE=slsaprovenance # SLSA v0.2
+          else
+            echo "::error::Provenance vide ou de format inconnu pour $IMAGE_REF"
             exit 1
           fi
+          echo "type=$PROV_TYPE" >> "$GITHUB_OUTPUT"
           # Rekor peut renvoyer des erreurs 500 passagères : 3 tentatives avec backoff
           for attempt in 1 2 3; do
             if cosign attest --yes \
-              --type slsaprovenance \
+              --type "$PROV_TYPE" \
               --predicate "$PROV_FILE" \
               "$IMAGE_REF"; then
               exit 0
             fi
             if [ "$attempt" -eq 3 ]; then
-              echo "::error::Attestation slsaprovenance : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
+              echo "::error::Attestation $PROV_TYPE : échec après 3 tentatives (Rekor/Sigstore indisponible ?)"
               exit 1
             fi
-            echo "::warning::Attestation slsaprovenance : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
+            echo "::warning::Attestation $PROV_TYPE : tentative $attempt échouée, nouvel essai dans $((attempt * 30)) s"
             sleep $((attempt * 30))
           done
 
@@ -337,13 +345,20 @@ jobs:
             --certificate-identity-regexp="$IDENTITY_REGEXP" \
             --certificate-oidc-issuer="$OIDC_ISSUER" > /dev/null
 
-      - name: Vérifier l'attestation de provenance (slsaprovenance)
+      - name: Vérifier l'attestation de provenance SLSA et son contenu
+        env:
+          PROV_TYPE: ${{ needs.sign-attest.outputs.prov_type }}
         run: |
           set -euo pipefail
-          cosign verify-attestation "$IMAGE_REF" \
-            --type slsaprovenance \
+          ATTESTATIONS=$(cosign verify-attestation "$IMAGE_REF" \
+            --type "$PROV_TYPE" \
             --certificate-identity-regexp="$IDENTITY_REGEXP" \
-            --certificate-oidc-issuer="$OIDC_ISSUER" > /dev/null
+            --certificate-oidc-issuer="$OIDC_ISSUER")
+          # signature valide ne suffit pas, la provenance signée doit décrire le build
+          if ! jq -es 'length > 0 and all(.[]; .payload | @base64d | fromjson | .predicate | (.buildDefinition.buildType // .buildType // "") != "")' <<< "$ATTESTATIONS" > /dev/null; then
+            echo "::error::Attestation $PROV_TYPE signée mais vide pour $IMAGE_REF"
+            exit 1
+          fi
 
       - name: Publier le résumé de livraison
         run: |
@@ -354,5 +369,5 @@ jobs:
             echo "- Image : \`${IMAGE_REF}\`"
             echo "- Tags : \`${{ needs.build-push.outputs.tags }}\`"
             echo "- Artefacts : \`trivy-image-${{ needs.scan-image.outputs.ts }}\` et \`cd-reports-${{ github.run_id }}\` (rétention 7 jours)"
-            echo "- Vérifications Cosign : signature + attestations \`cyclonedx\`, \`vuln\` et \`slsaprovenance\` validées"
+            echo "- Vérifications Cosign : signature + attestations \`cyclonedx\`, \`vuln\` et \`${{ needs.sign-attest.outputs.prov_type }}\` validées"
           } >> "$GITHUB_STEP_SUMMARY"

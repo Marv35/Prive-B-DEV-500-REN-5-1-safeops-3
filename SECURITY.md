@@ -459,3 +459,166 @@ Freiner les attaques par force brute sur `POST /users/v1/login`. Dans VAmPI d'or
 - **Compteurs en mémoire.** Ils sont remis à zéro à chaque redémarrage et ne sont pas partagés entre plusieurs conteneurs. Une vraie mise en production demanderait un stockage commun (Redis) et permettrait de repasser à plusieurs processus.
 - **Une seule route protégée.** L'inscription, le changement de mot de passe et les autres routes ne sont pas limités.
 - **Un seul processus Python.** Le calcul des empreintes de mots de passe (section 4.3) se fait en partie sous le verrou global de Python : les connexions simultanées sont traitées moins vite qu'avec plusieurs processus.
+
+---
+
+## 5. Livraison continue sécurisée (sec_cd)
+
+Le workflow [sec_cd.yml](.github/workflows/sec_cd.yml) construit l'image Docker, la publie sur GHCR, la scanne, la signe, puis vérifie le résultat. Documentation détaillée : [docs/automation/sec_cd.md](docs/automation/sec_cd.md).
+
+- **Déclenchement** : automatique quand `Security CI` réussit après un push sur `main`, ou lancement manuel (*Run workflow*). Jamais sur une pull request.
+- **Enchaînement** : 5 jobs à la suite. Si l'un échoue, les suivants ne démarrent pas.
+- **Sécurité du workflow** : aucune permission par défaut (`permissions: {}`, puis le minimum par job), actions épinglées par SHA complet, `persist-credentials: false`, aucun secret stocké (seul le jeton temporaire `GITHUB_TOKEN` est utilisé).
+
+| Job | Ce qu'il fait | Sous-section |
+| :--- | :--- | :--- |
+| 1/5 `build-push` | Contrôle du commit, build, publication sur GHCR | [5.1](#51-publication-ghcr-par-digest) |
+| 1/5 `build-push` | Enregistrement de la provenance pendant le build | [5.5](#55-provenance-slsa) |
+| 2/5 `scan-image` | Scan de l'image publiée, rapports horodatés, artefacts, gate | [5.2](#52-scan-de-limage-publiée-trivy) |
+| 2/5 `scan-image` | Génération du SBOM | [5.3](#53-sbom-cyclonedx-attesté-trivy-cosign) |
+| 3/5 `sign-attest` | Signature de l'image | [5.4](#54-signature-keyless-cosign) |
+| 3/5 `sign-attest` | Attestations : rapport de scan, SBOM, provenance | [5.2](#52-scan-de-limage-publiée-trivy), [5.3](#53-sbom-cyclonedx-attesté-trivy-cosign), [5.5](#55-provenance-slsa) |
+| 4/5 `verify` | Vérification de la signature et des attestations, résumé du run | [5.6](#56-vérification-séparée-cosign) |
+| 5/5 `promote` | Tag `latest` posé sur le digest vérifié, depuis `main` seulement | [5.1](#51-publication-ghcr-par-digest) |
+
+Les limites communes à toute la CD sont regroupées en [5.7](#57-limites-communes-à-toute-la-cd).
+
+### 5.1 Publication GHCR par digest
+
+#### Objectif
+
+Garantir que l'image scannée, signée et vérifiée est exactement celle qui a été publiée, et qu'elle vient du commit validé par la CI. Un tag peut être déplacé vers une autre image à tout moment ; un digest (`@sha256:...`) est l'empreinte du contenu et ne peut désigner qu'une seule image.
+
+#### Méthode et outil
+
+- **Outil** : Docker Buildx (`docker/build-push-action` `v7.4.0`), registre GHCR (`ghcr.io`)
+- **Configuration** : jobs `build-push` et `promote` de [sec_cd.yml](.github/workflows/sec_cd.yml), [Dockerfile](Dockerfile)
+- **Fonctionnement** : le job récupère le commit validé par la CI, construit l'image et la publie avec le tag `sha-<commit court>`. Il transmet ensuite le digest aux jobs suivants, qui n'utilisent jamais un tag. Le job `promote` pose `latest` sur ce digest une fois la vérification réussie.
+- **Seuil bloquant** : la CD s'arrête avant le build si le commit récupéré n'est pas celui attendu. Sans ce contrôle, un commit arrivé entre-temps pourrait être publié sans avoir été testé.
+- **Utilisation** : `docker pull ghcr.io/epitechbachelorpromo2027/b-dev-500-ren-5-1-safeops-3@sha256:<DIGEST>`. Le digest est affiché dans le résumé du run.
+
+#### Limites
+
+- **L'image est publiée avant d'être scannée.** Si un job suivant échoue, elle reste dans GHCR, sans signature si c'est le scan qui a bloqué. Rien ne la supprime automatiquement.
+- **`latest` se déplace.** Il désigne la dernière image vérifiée de `main`, donc une image différente après chaque livraison. Pour une référence fixe, utiliser le digest.
+- **Le build n'est pas reproductible.** `apk upgrade` installe les paquets du jour : reconstruire le même commit peut donner un autre digest.
+
+### 5.2 Scan de l'image publiée (Trivy)
+
+#### Objectif
+
+Ne pas signer une image qui contient une vulnérabilité grave que l'on sait corriger. Le scan de la CI (section 3) ne suffit pas : il porte sur une image construite localement, alors que la CD en reconstruit une autre.
+
+#### Méthode et outil
+
+- **Outil** : Trivy `v0.77.0`, la même version que dans la CI
+- **Configuration** : job `scan-image` de [sec_cd.yml](.github/workflows/sec_cd.yml), exceptions dans [.trivyignore](.trivyignore)
+- **Fonctionnement** : un scan complet, toutes sévérités, écrit les rapports horodatés (JSON, tableau, format `cosign-vuln`). Ils sont publiés en artefacts **avant** la gate, pour pouvoir lire ce qui a échoué. Si la gate passe, le job `sign-attest` attache le rapport à l'image dans une attestation signée de type `vuln`.
+- **Seuil bloquant** : au moins une vulnérabilité `CRITICAL` ou `HIGH` **ayant une version corrigée**. La CD s'arrête alors avant la signature.
+
+| Choix | Pourquoi |
+| :--- | :--- |
+| `CRITICAL` et `HIGH` bloquent | Ce sont les failles au plus fort impact. C'est aussi le seuil de la CI : un même résultat est jugé de la même façon partout. |
+| `MEDIUM` et `LOW` ne bloquent pas | Les CVE MEDIUM de Werkzeug (DETTE-002, [section 2.3](#23-registre-des-dettes-de-sécurité)) ne peuvent pas être corrigées sans migrer vers Connexion 3 : la livraison serait bloquée en permanence. Elles restent dans les rapports. |
+| Les CVE sans correctif ne bloquent pas | Aucune mise à jour ne les corrige : bloquer n'apporterait rien et pousserait à contourner la gate. Dès qu'un correctif est publié, le run suivant bloque. |
+
+La règle équivaut à `--severity CRITICAL,HIGH --ignore-unfixed`, mais ces options ne figurent pas dans le workflow : la gate relit le rapport JSON avec `jq` et compte les CVE dont le champ `FixedVersion` est renseigné. Un seul scan suffit ainsi pour le rapport complet et pour le blocage.
+
+#### Limites
+
+- **Une CVE sans correctif est livrée.** Une faille CRITICAL non corrigée par son éditeur passe la gate ; elle est seulement visible dans les rapports.
+- **Le scan est une photo.** Une CVE publiée après le run n'apparaît ni dans le rapport ni dans l'attestation `vuln`, et aucun nouveau scan de l'image publiée n'est planifié.
+- **Une exception masque la CVE.** Une entrée de `.trivyignore` disparaît de la gate, des rapports et de l'attestation : sa justification doit figurer dans le registre ([2.3](#23-registre-des-dettes-de-sécurité)).
+- **Seules les vulnérabilités connues sont détectées.** Une faille du code de VAmPI ou une CVE absente de la base de Trivy n'est pas vue.
+- **Le contrôle de l'attestation `vuln` est limité** : le job `verify` valide sa signature et la présence du rapport, pas son exactitude.
+
+### 5.3 SBOM CycloneDX attesté (Trivy, Cosign)
+
+#### Objectif
+
+Savoir exactement ce que contient l'image livrée. Quand une nouvelle CVE est annoncée, le SBOM (liste des composants et de leurs versions) permet de dire si l'image est concernée sans la reconstruire. L'attestation signée empêche de remplacer cette liste sans que cela se voie.
+
+#### Méthode et outil
+
+- **Outil** : Trivy `v0.77.0` (format CycloneDX) pour la génération, Cosign pour l'attestation de type `cyclonedx`
+- **Configuration** : jobs `scan-image` (génération) et `sign-attest` (attestation) de [sec_cd.yml](.github/workflows/sec_cd.yml)
+- **Fonctionnement** : le SBOM est généré à partir du digest publié, puis signé et rattaché à l'image dans GHCR. Il est aussi archivé dans l'artefact `cd-reports-<run_id>`.
+- **Seuil bloquant** : la CD s'arrête si le SBOM ne peut pas être généré ou attesté. Une image dont on ne connaît pas le contenu ne peut pas être suivie dans le temps.
+- **Utilisation** : commandes de lecture dans [sec_cd.md, section 5](docs/automation/sec_cd.md#5-vérifier-une-image).
+
+#### Limites
+
+- **Le SBOM ne liste que ce que Trivy reconnaît** : paquets Alpine et paquets Python. Un binaire compilé ou copié à la main peut manquer.
+- **C'est un inventaire, pas une analyse.** Il ne dit pas si un composant est vulnérable, et personne n'est alerté quand l'un d'eux le devient.
+- **Seule la présence de composants est contrôlée.** Un SBOM vide est refusé, mais un SBOM incomplet, correctement signé, passe la vérification.
+
+### 5.4 Signature keyless (Cosign)
+
+#### Objectif
+
+Permettre à quiconque de vérifier que l'image vient bien de notre workflow et n'a pas été remplacée dans le registre. La signature sans clé (*keyless*) évite de stocker une clé privée, qui pourrait fuir ou être volée.
+
+#### Méthode et outil
+
+- **Outil** : Cosign `v3.1.5`, installé par `sigstore/cosign-installer` `v4.1.4`
+- **Configuration** : job `sign-attest` de [sec_cd.yml](.github/workflows/sec_cd.yml), seul job à disposer de `id-token: write`
+- **Fonctionnement** :
+  1. GitHub délivre au job un jeton d'identité temporaire (OIDC) ;
+  2. Fulcio, l'autorité de certification de Sigstore, l'échange contre un certificat de courte durée au nom du workflow ;
+  3. Cosign signe le digest de l'image et inscrit la signature dans Rekor, un journal public.
+- **Seuil bloquant** : la CD s'arrête si la signature échoue. Une image non signée ne peut pas être distinguée d'une image déposée par quelqu'un d'autre.
+- **Utilisation** : `cosign verify`, avec les commandes de [sec_cd.md, section 5](docs/automation/sec_cd.md#5-vérifier-une-image).
+
+#### Limites
+
+- **La confiance repose sur Sigstore et GitHub.** Nous ne contrôlons ni Fulcio, ni Rekor, ni l'émetteur OIDC. S'ils sont compromis, la signature ne prouve plus rien ; s'ils sont indisponibles, la CD échoue après 3 tentatives et il faut relancer le run.
+- **Le journal Rekor est public.** Le nom du dépôt, du workflow et de la branche ainsi que le commit y restent inscrits, même si le dépôt est privé.
+- **La signature prouve l'origine, pas la sécurité.** Une image signée peut contenir des failles.
+- **Rien n'oblige à vérifier.** `docker pull` et `docker run` acceptent une image non signée : le contrôle dépend de celui qui utilise l'image.
+
+### 5.5 Provenance SLSA
+
+#### Objectif
+
+Pouvoir remonter d'une image à son origine : dépôt, commit et étapes de build. Une image construite ailleurs ou à partir d'un autre code ne peut alors pas se faire passer pour la nôtre.
+
+#### Méthode et outil
+
+- **Outil** : Buildx (`provenance: mode=max`) pour la génération, Cosign pour l'attestation de type `slsaprovenance1` (SLSA v1) ou `slsaprovenance` (v0.2), selon la version produite
+- **Configuration** : jobs `build-push` (génération) et `sign-attest` (extraction et attestation) de [sec_cd.yml](.github/workflows/sec_cd.yml)
+- **Fonctionnement** : Buildx enregistre la provenance pendant le build et la publie avec l'image. `sign-attest` la relit par le digest, puis la signe. En cas d'erreur de Sigstore, l'attestation est tentée 3 fois, comme les autres opérations de signature.
+- **Seuil bloquant** : la CD s'arrête si la provenance est vide ou de format inconnu. Cosign signe un contenu vide sans erreur : sans ce contrôle, l'attestation serait valide mais ne prouverait rien.
+
+#### Limites
+
+- **La provenance est déclarée par le runner qui construit.** Un runner compromis peut écrire une provenance fausse, qui serait ensuite signée normalement.
+- **Elle n'est pas signée dès le build.** Elle passe par GHCR entre les jobs 1 et 3 ; la signature atteste ce que `sign-attest` a lu dans le registre.
+- **Seule sa présence est contrôlée.** Le workflow vérifie que le type de build est renseigné, mais ne compare pas le dépôt ni le commit aux valeurs attendues.
+
+### 5.6 Vérification séparée (Cosign)
+
+#### Objectif
+
+Contrôler le résultat comme le ferait un utilisateur extérieur, au lieu de supposer que la signature a fonctionné. Le job qui vérifie n'est pas celui qui signe : il ne peut ni modifier l'image, ni produire une signature.
+
+#### Méthode et outil
+
+- **Outil** : Cosign `v3.1.5`, `jq`
+- **Configuration** : job `verify` de [sec_cd.yml](.github/workflows/sec_cd.yml), avec la seule permission `packages: read`
+- **Fonctionnement** : une étape par contrôle, pour voir immédiatement lequel échoue : signature, attestation `cyclonedx`, attestation `vuln`, attestation de provenance. Le contenu de chaque attestation est aussi contrôlé, car Cosign peut signer un contenu vide sans erreur. Le job publie ensuite le résumé du run (commit, digest, tags, artefacts).
+- **Seuil bloquant** : une signature ou une attestation absente, invalide ou émise par une autre identité que `sec_cd.yml` dans ce dépôt et sur la branche du run, ou une attestation vide. Il n'y a aucune tolérance : une preuve invalide ne vaut pas mieux qu'une absence de preuve.
+- **Utilisation** : la même vérification se rejoue depuis un poste avec les commandes de [sec_cd.md, section 5](docs/automation/sec_cd.md#5-vérifier-une-image).
+
+#### Limites
+
+- **La vérification arrive après la publication.** Si elle échoue, le run est rouge et `latest` n'est pas posé, mais l'image et son tag `sha-` restent dans GHCR.
+- **Une image de branche passe aussi la vérification du run.** Un lancement manuel vérifie l'identité de sa propre branche, pour pouvoir tester la CD avant fusion. Cette image ne reçoit pas `latest`, et les commandes de [sec_cd.md](docs/automation/sec_cd.md#5-vérifier-une-image), limitées à `main`, la refusent.
+- **Elle fait confiance au même workflow.** Une personne capable de modifier `sec_cd.yml` peut modifier la signature et la vérification à la fois : la relecture des pull requests reste nécessaire.
+- **Le contrôle du contenu porte sur sa présence**, pas sur son exactitude.
+
+### 5.7 Limites communes à toute la CD
+
+- **Runners auto-hébergés non maîtrisés sur le dépôt Epitech.** Sur le miroir, les jobs tournent sur des runners GitHub éphémères. Sur Epitech, leur configuration et leur isolation dépendent de l'école, et nous ne savons pas s'ils sont détruits après chaque job. Un runner compromis pourrait altérer l'image avant sa signature.
+- **Artefacts conservés 7 jours**, limite du dépôt Epitech. Au-delà, seules restent les attestations dans GHCR ; un rapport à garder doit être commité dans `reports/`.
+- **Le lancement manuel ne dépend pas de la CI.** *Run workflow* construit, publie et signe une image depuis n'importe quelle branche, même si la CI y est rouge. Seule la gate Trivy de la CD s'applique alors.
+- **Aucun déploiement.** La CD s'arrête à une image publiée et vérifiée ; elle ne contrôle pas ce qui est réellement exécuté.
